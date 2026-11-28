@@ -45,6 +45,18 @@ export async function runZk(zkUrl: string, job: ZkJob, timeoutMs = 60_000): Prom
   })
   // A write after the child is gone (EPIPE) is reported by its exit, not here.
   child.stdin.on('error', () => {})
+  // Listened for from the start: a cu-prover that exits (or fails to spawn)
+  // before the proof socket opens fails the proof at once, not at the timeout.
+  let closedWith: number | null | undefined
+  let childError: Error | undefined
+  let onChildClose = (code: number | null): void => {
+    closedWith = code
+  }
+  let onChildError = (e: Error): void => {
+    childError = e
+  }
+  child.on('close', (code) => onChildClose(code))
+  child.on('error', (e) => onChildError(e))
   const jobBytes = Buffer.from(JSON.stringify({ proof: job.proof, params: job.params, witness: job.witness ?? null }))
   const lenPrefix = Buffer.alloc(4)
   lenPrefix.writeUInt32BE(jobBytes.length)
@@ -67,6 +79,17 @@ export async function runZk(zkUrl: string, job: ZkJob, timeoutMs = 60_000): Prom
       )
       // A proof connection the node refuses closes without opening: fail at
       // once instead of waiting for the timeout.
+      onChildError = reject
+      if (childError) reject(childError)
+      onChildClose = (code) => {
+        // 'close' (not 'exit') so all stdout data has been delivered before we
+        // resolve and the caller closes the websocket: resolving on 'exit' can
+        // drop the prover's final flush bytes and stall the peer's verifier.
+        prof.total_ms = Date.now() - t0
+        if (code === 0 && wsOpen) resolve()
+        else reject(new Error(`cu-prover exited ${code}${wsOpen ? '' : ' before the proof socket opened'} for ${job.proof}`))
+      }
+      if (closedWith !== undefined) onChildClose(closedWith)
       ws.onerror = () => reject(new Error(`zk ws error for ${job.proof}`))
       ws.onclose = () => reject(new Error(`zk ws closed before the ${job.proof} proof started`))
       ws.onopen = () => {
@@ -122,15 +145,6 @@ export async function runZk(zkUrl: string, job: ZkJob, timeoutMs = 60_000): Prom
             /* ignore */
           }
         }
-        child.on('close', (code) => {
-          // 'close' (not 'exit') so all stdout data has been delivered before we
-          // resolve and the caller closes the websocket: resolving on 'exit' can
-          // drop the prover's final flush bytes and stall the peer's verifier.
-          prof.total_ms = Date.now() - t0
-          if (code === 0) resolve()
-          else reject(new Error(`cu-prover exited ${code} for ${job.proof}`))
-        })
-        child.on('error', reject)
       }
     })
   } finally {

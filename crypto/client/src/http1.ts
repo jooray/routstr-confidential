@@ -123,8 +123,10 @@ function dechunkLineStart(r: Uint8Array): Uint8Array | null {
 }
 
 export function extractR(b: Uint8Array): Uint8Array | null {
+  // The body starts past the final head (after any 1xx interim heads).
+  const headStart = finalHeadOffset(b)
   let bodyStart = 0
-  for (let i = 0; i + 3 < b.length; i++) {
+  for (let i = headStart; i + 3 < b.length; i++) {
     if (b[i] === 13 && b[i + 1] === 10 && b[i + 2] === 13 && b[i + 3] === 10) {
       bodyStart = i + 4
       break
