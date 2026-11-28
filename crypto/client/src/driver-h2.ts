@@ -221,6 +221,8 @@ export class H2Conn {
         break
       }
       case FRAME.PING:
+        // RFC 9113 §6.7: stream 0 and 8 bytes, else a connection error.
+        if (f.stream !== 0 || f.payload.length !== 8) throw new Error(`h2: a PING on stream ${f.stream} with ${f.payload.length} bytes (RFC 9113 §6.7)`)
         if (!(f.flags & FLAG.ACK)) void this.sendCtl('ping_ack', f.payload)
         break
       case FRAME.WINDOW_UPDATE: {
