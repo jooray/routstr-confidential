@@ -89,6 +89,10 @@
 #                         counts as response bytes) and closes; nothing of it can be disclosed, the
 #                         sidecar settles nothing and ends the connection as an early close with no
 #                         answer (after its 60 s grace): the node settles an abandoned request
+#   h2-t-bad-tag-ctl      on a connection with no request, the first SETTINGS ACK goes out with a
+#                         wrong GCM tag: the provider rejects it and closes; the sidecar's `closed`
+#                         is `upstream_closed` with `after_client_frames` (the node charges the
+#                         deposit; a client cannot end its connection as the provider's idle close)
 #   h11-c-suffix          the final record is another model's suffix of the same length (π_WIN fails)
 #   h11-c-model-swap      … the suffix of a pricier model (another length: not the suffix alone)
 #   h11-c-cap-swap        … a suffix with a larger max_tokens of the same length (π_WIN fails)
@@ -288,6 +292,7 @@ run_case h2-m-ctl-flood      "refused:2:0:more control records" 0 none -- --http
 run_case h2-n-silent-2pc     "silent2pc" 0 none -- --http 2 --adv silent-2pc
 run_case h2-t-bad-tag        "closedearly:2:1" 60 none -- --http 2 --adv bad-tag
 run_case h2-t-bad-tag-2      "closedearly:2:2" 60 none -- --http 2 --requests 2 --adv bad-tag --adv-at 2
+run_case h2-t-bad-tag-ctl    "afterclient:2" 0 none -- --http 2 --adv bad-tag-ctl
 
 # --- attacks, framing "1.1" ----------------------------------------------------
 run_case h11-c-suffix        "refused:1.1:1:pi_win failed" 0 none -- --http 1.1 --adv suffix

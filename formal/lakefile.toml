@@ -1,0 +1,6 @@
+name = "routstr"
+version = "0.1.0"
+defaultTargets = ["Routstr"]
+
+[[lean_lib]]
+name = "Routstr"

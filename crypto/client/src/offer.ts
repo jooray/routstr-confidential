@@ -64,6 +64,23 @@ export function contextLengthsProblem(offer: any): string | null {
   return null
 }
 
+/**
+ * Why the offer's fees are refused, or null. Each of `session_fee_msat` and
+ * `abandon_fee_msat` is absent (0) or a non-negative integer, and the abandon
+ * fee is never below the session fee (PROTOCOL-V3.md §12.1, §12.8): the money
+ * rules, the request-outcome ceilings and the receipt checks rely on it.
+ */
+export function feesProblem(offer: any): string | null {
+  for (const k of ['session_fee_msat', 'abandon_fee_msat']) {
+    const v = offer?.[k]
+    if (v !== undefined && !(typeof v === 'number' && Number.isSafeInteger(v) && v >= 0)) return `${k} is not a non-negative integer`
+  }
+  const session = offer?.session_fee_msat ?? 0
+  const abandon = offer?.abandon_fee_msat ?? 0
+  if (abandon < session) return `abandon_fee_msat ${abandon} is below session_fee_msat ${session}`
+  return null
+}
+
 const CAP_KEYS = ['max_tokens', 'max_completion_tokens', 'max_output_tokens']
 const PIN_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/
 const pinValueOk = (v: unknown): boolean =>

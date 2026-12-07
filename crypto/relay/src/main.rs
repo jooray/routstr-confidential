@@ -2052,8 +2052,10 @@ async fn session_inner(socket: WebSocket, app: Arc<AppState>) -> Result<()> {
                 if let Some(reason) = h.closing.take() {
                     let mut closed = serde_json::json!({"type":"closed","reason":reason});
                     if reason == "upstream_closed" && h.client_frames_before_request() {
-                        // The client wrote records before any request (control
-                        // frames): the close may be its own doing (§12.10 row 5).
+                        // No request yet, and the close may be the client's
+                        // doing (a risky control record, a close right after
+                        // a client record, the provider's SETTINGS never
+                        // acknowledged): not §12.10 row 5.
                         closed["after_client_frames"] = true.into();
                     }
                     let _ = to_client.send(Message::Text(closed.to_string().into()));
@@ -4366,6 +4368,24 @@ mod disclosure_line_start_tests {
         // Without the leading LF, a "data: " could be inside a JSON string.
         let r = format!("data: {usage}\n\ndata: [DONE]\n\n\r\n0\r\n\r\n").into_bytes();
         assert!(validate_r(&r).is_err());
+    }
+
+    /// Every window the clients choose (the shared vectors) is one this
+    /// sidecar settles, and it ends the response.
+    #[test]
+    fn the_clients_usage_windows_validate() {
+        let all: serde_json::Value =
+            serde_json::from_str(include_str!("../../conformance/usage-window-vectors.json")).unwrap();
+        let mut n = 0;
+        for c in all["cases"].as_array().unwrap() {
+            let Some(r) = c["r"].as_str() else { continue };
+            let name = c["name"].as_str().unwrap();
+            assert!(c["response"].as_str().unwrap().ends_with(r), "{name}: r is not a suffix");
+            let v = validate_r(r.as_bytes()).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(v["usage"]["completion_tokens"], 5, "{name}");
+            n += 1;
+        }
+        assert!(n >= 10);
     }
 }
 

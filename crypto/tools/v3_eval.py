@@ -34,6 +34,11 @@ Arguments: case expect driver_rc driver_out driver_err sidecar_runs_dir
                          alert) and without `client_caused`, takes no disclosure for it, settles
                          nothing, and ends the connection with its early-close `error` (the node
                          then settles an abandoned request); the request is never released
+  afterclient:H          (framing "2") on a connection with no request, the client has its first
+                         SETTINGS ACK written with a wrong GCM tag: the provider rejects it and
+                         closes, and the sidecar's `closed` is `upstream_closed` WITH
+                         `after_client_frames` (not the provider closing an idle connection,
+                         §12.10 row 5); no request was opened on the connection
   legacy                 a protocol-v2 setup is answered with `upgrade_required`
   silent2pc              the 2PC channel got the tag and the salt, then nothing for 20 s or more:
                          the driver's SILENT_2PC line shows no table byte and under 64 KiB in all
@@ -273,6 +278,25 @@ elif kind == "closedearly":
         dev.append(f"request {n} was released or settled")
     if http == "2" and len(reqs) != n - 1:
         dev.append(f"expected {n - 1} honest request(s) before the attack")
+elif kind == "afterclient":
+    http = rest
+    evidence += f" adv={json.dumps(adv)[:300] if adv else None}"
+    evs = sidecar_events(sids[-1] if sids else None)
+    closed = ((adv or {}).get("detail") or {}).get("closed") or {}
+    if rc != 0 or not adv:
+        dev.append("CRASH or the connection did not end (driver exit != 0 or no ADV line)")
+    elif adv.get("http") != http:
+        dev.append(f"the attack did not run on framing {http}")
+    elif closed.get("reason") != "upstream_closed":
+        dev.append(f"the connection ended {closed.get('reason')!r}, not upstream_closed")
+    elif closed.get("after_client_frames") is not True:
+        dev.append("the provider's close after the client's record came WITHOUT after_client_frames (row 5)")
+    if evs is None:
+        dev.append("no sidecar log for the connection")
+    elif any(e.startswith("request n=") for e in evs):
+        dev.append("a request was opened on the attacked connection")
+    if reqs:
+        dev.append("a request settled on the attacked connection")
 elif kind == "replay":
     n, _, reason = rest.partition(":")
     n = int(n)

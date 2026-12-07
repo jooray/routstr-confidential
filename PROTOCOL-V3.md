@@ -58,7 +58,7 @@ The operator states what their upstream supports. Nothing is probed or assumed.
 - `http`: the framings this sidecar serves for this upstream, **in the operator's order of preference**.
   At least one. `"2"` requires the `h2` block. Default when absent: `["1.1"]`.
 - `h2.probe_path`: a cheap authenticated GET path of the provider (§5.2). `max_requests` 1..1000 (default
-  100). `max_lifetime_s` 60..86400 (default 3600). `idle_secs` 10..3600 (default 300): the sidecar's own
+  100). `max_lifetime_s` 60..86400 (default 3600). `idle_secs` 20..3600 (default 300): the sidecar's own
   idle limit and the ceiling of the node's `idle_timeout_s`; an operator sets it no longer than the idle
   time `provider-profile-check.py --h2` passed H5 with (the shipped Venice file: 300). `kinds`: §12.1.
 - The sidecar stops offering `"2"` after 5 consecutive HTTP/2 connections failed to open, logs it, and
@@ -312,7 +312,8 @@ Security statement (informal; no proof, external review outstanding, as for v2):
   and public anchors: that hybrid argument is not written); (3) **the inner digests of one key are
   pairwise distinct**: under one `OS_k` the circuit derives several outputs, and two equal inner digests
   give equal outputs (`d_c0 = d_s0` would make `c_ap_0 = s_ap_0`, which C holds, and give C `K_0`; a
-  `"derived"` digest equal to `d_c` or `d_s` would expose the derived secret and MS). The messages of
+  `"derived"` digest equal to `d_c` or `d_s` would expose the derived secret and MS; `d_upd = d_key` would
+  make `c_ap_1 = K_0`). The messages of
   one key always differ in their fixed HKDF labels at fixed positions of the block, and `IS_k` is known,
   so an equal pair is a collision of the SHA-256 compression function under a known, unchosen chaining
   value (generic cost about 2^128). In v2 the secret inner key covered this; here it is an explicit
@@ -509,7 +510,12 @@ classified and proven before it is written:
   are refused (`client body exceeds declared length`), so a record after the final one cannot carry a
   second request; a second request inside the body is body bytes (one JSON body, refused by the provider
   as malformed); TLS padding can only make the delivered body shorter than `Content-Length`, which stalls
-  C's own request and gives the provider nothing more.
+  C's own request and gives the provider nothing more. The body records before the final one are not
+  proven, so they may also hold a KeyUpdate or an alert of C instead of content; S counts every body record
+  as `inner_len − 1` content bytes against `body_len` (§12.7), so such a record uses up part of the
+  declared length and delivers less: the body arrives short and stalls, as with padding. This counting
+  rule, not the proof of the final record, is what keeps bytes beyond `body_len` from the provider (after
+  a KeyUpdate of C the provider decrypts the final record under a key the proof did not use).
 - *A new connection*: the HPACK table belongs to one HTTP/2 connection (RFC 7541 §2.3.2); on a new TCP/TLS
   connection index 62 is out of range, and C never holds `K_0` to write a credential of its own.
 
@@ -521,7 +527,11 @@ provider still sent later would lie in k+1's interval, and the tail grammar (§5
 stream but 0, the probe stream 1 and the request's own: k+1's disclosure would fail and k+1 be charged in
 full. A usage event of stream k is not
 the usage event of k+1 (the stream id is in the frame headers N parses). So k's usage can neither be hidden
-in nor counted as k+1's; the frames of a misbehaving provider can only cost C, never N. The node gate runs
+in nor counted as k+1's. One provider misbehaviour is not covered by these rules: a DATA frame on stream k
+after its END_STREAM (forbidden by RFC 9113 §5.1, a closed stream) that repeats k's usage line, in k+1's
+interval, could be disclosed from its line feed (§5.4: a disclosure that starts at a line feed does not
+name the frame that holds it) as k+1's usage. A provider that keeps RFC 9113's stream states never sends
+it (§5.6, H8). The node gate runs
 every case above with exact money (`h2-k-*`, `h11-k-extra-record`, `h11-k-pipelined`).
 
 ### 5.4 Usage disclosure, error head
@@ -531,7 +541,11 @@ every case above with exact money (`h2-k-*`, `h11-k-extra-record`, `h11-k-pipeli
   the 9-byte header of a DATA frame on the request's stream, or with the line feed before `data: ` inside
   such a frame. N parses text and frames alternately; the DATA payload bytes on the request's stream from
   `R`'s start to END_STREAM must be exactly `data: <usage JSON>\n\ndata: [DONE]\n\n`, and the stream must
-  end inside `R`. π_C3S, unchanged circuit.
+  end inside `R`. π_C3S, unchanged circuit. The provider splits event text into DATA frames anywhere, so a
+  frame may start inside an event, even right before a `data: ` inside a JSON string; a disclosure that
+  starts at such a frame passes the frame grammar with a tail of the previous event's JSON, and it is the
+  usage-event parser that refuses it (a proper tail of a JSON object that starts inside a string is not a
+  JSON object). The disclosed event is therefore always a whole event, and the last one.
 - **The usage event** (both framings; framing `"1.1"`: the last event before `data: [DONE]` in `R`). It
   carries `usage.prompt_tokens` and `usage.completion_tokens` (non-negative integers), and `choices` is
   either `[]` or **one choice with no content**: an object whose members are only
@@ -574,7 +588,9 @@ every case above with exact money (`h2-k-*`, `h11-k-extra-record`, `h11-k-pipeli
   *Usage on every chunk* (Cloudflare). The disclosed event is still only the last one before
   `data: [DONE]`: in framing `"2"` the disclosed text is exactly one event and `[DONE]` (a disclosure that
   starts at an earlier event is refused), in framing `"1.1"` the sidecar judges the last event and the
-  clients start `R` at its line. An earlier chunk (content with a partial usage) can neither be disclosed in
+  clients start `R` at its line, and `R` holds nothing before that line (it is disclosed in plaintext). When
+  a chunk boundary splits the event's `data: `, no such `R` exists: the client discloses nothing, and the
+  request is charged as one released without a disclosure (`crypto/conformance/usage-window-vectors.json`). An earlier chunk (content with a partial usage) can neither be disclosed in
   place of the last nor make the disclosure start earlier, and a last chunk that carries content next to
   its usage is refused. The usage of the last event is the provider's total; the earlier partial counts are
   never read.
@@ -630,7 +646,7 @@ like any other: after `body_released`, the whole reservation. C therefore proves
   anything, or the proofs of its records were still running), only the GOAWAY form counts (a provider
   cannot reset a stream it never saw), `i` is any record N still holds, and N fixes the request's
   interval, empty, at the disclosure. None of the request's records is written after a disclosed refusal.
-  And the GOAWAY counts only if **N received it within the GOAWAY window**: no later than
+  And the GOAWAY counts only if **N received it within the GOAWAY window**: less than
   `W = min(30 s, h2.idle_secs / 4)` after N sent `request_ok`, and less than `h2.idle_secs` after N's last
   write to the provider (the head or a client record). The times are N's own observations, the record
   holding the GOAWAY's last byte is the one judged, and a later GOAWAY is refused (`error`; the request
@@ -639,17 +655,20 @@ like any other: after `body_released`, the whole reservation. C therefore proves
   inside the window is the provider's own decision (a shutdown, a restart), never an idle close that C
   provoked by holding an accepted request unwritten. W is far above what an honest client needs between
   `request_ok` and its first release (its records' π_WIN, under a second to a few seconds); 30 s bounds
-  it when the idle time is long, and a quarter of `idle_secs` keeps it clear of short ones (2.5 s at the
-  smallest, 10 s). W follows from the signed offer's `h2.idle_secs`; it is not a field of its own. The
+  it when the idle time is long, and a quarter of `idle_secs` keeps it clear of short ones (5 s at the
+  smallest, 20 s). W follows from the signed offer's `h2.idle_secs`; it is not a field of its own. The
   window judges every GOAWAY that reached N **before the request's first record was written**, also when
   C released records after it (while the provider had not yet closed the TCP connection, `S_k` is then
   set and lies after the GOAWAY): the provider decided to close before it saw the stream. A GOAWAY that
   arrived after a record of the request was written is not judged by the window: the provider then
   refused a stream it had seen.
   A GOAWAY that arrived after a record of the request was written is also refused when that first record
-  was written `h2.idle_secs` or more after N's last write of the connection head or of a request record
-  (control records do not count: C can have them written at will, and a provider need not count them as
-  activity): C may have held the request unwritten until the provider's idle close was in flight.
+  was written `h2.idle_secs − 5 s` or more after N's last write of the connection head or of a request
+  record (control records do not count: C can have them written at will, and a provider need not count them
+  as activity): C may have held the request unwritten until the provider's idle close was in flight. The
+  5 s margin covers the path delay: a first record written just before `h2.idle_secs` can cross the
+  provider's idle GOAWAY on the way. An honest client never writes that late: N closes a connection idle
+  for `idle_timeout_s`, at most `h2.idle_secs − 10 s`.
 - **A GOAWAY that raced the request** (since 2026-11-27). A GOAWAY whose record reached N **before** N
   sent `request_ok` refuses the request too, when all of these hold: it carries `NO_ERROR` and a
   last-stream-id below the request's stream (as any refusing GOAWAY); the request is not marked (no
@@ -814,16 +833,16 @@ Checked by `provider-profile-check.py --h2`; an operator offers `"2"` only when 
 | H2 | accepts a TLS KeyUpdate right after the first flight of an HTTP/2 connection |
 | H3 | keeps the request dynamic table at the default size: its SETTINGS never set `HEADER_TABLE_SIZE` below 4096 |
 | H4 | honours `HEADER_TABLE_SIZE = 0` for response headers |
-| H5 | a request naming `authorization` by index only is authenticated, also after `idle_timeout_s` of idle |
+| H5 | a request naming `authorization` by index only is authenticated, also after `idle_timeout_s` of idle; the provider ends an idle connection no sooner than `h2.idle_secs` after its last activity (the GOAWAY window of §5.4.1 rests on this bound); and it keeps a connection open for `h2.idle_secs − 10` (the node's longest idle time) with no request and its SETTINGS not yet acknowledged, as a client's spare is (the clients acknowledge them with their first request; a provider that closes such a connection, RFC 9113 §6.5.3, would end honest spares, and the close would look like its own, §12.10 row 5) |
 | H6 | request bodies up to the node's body limit pass flow control |
 | H7 | no response path reflects the `authorization` value (same list as item 8) |
-| H8 | the streamed usage event and `[DONE]` end the stream as §5.4 parses them |
-| H9 | an error response's HEADERS frame lies in a record that starts at a frame boundary (the frames before it in the record being of the kinds §5.4 allows); the same for the records from a request's interval to a refusal of its stream (§5.4.1) |
+| H8 | the streamed usage event and `[DONE]` end the stream as §5.4 parses them; a raw line feed followed by `data: ` occurs in a response only at the start of an event of the request's stream (event text is JSON, whose strings escape line feeds), and no frame is sent on a stream after its END_STREAM (RFC 9113 §5.1): a disclosure that starts at a line feed (§5.4) does not name its frame, so it rests on these two |
+| H9 | an error response's HEADERS frame lies in a record that starts at a frame boundary (the frames before it in the record being of the kinds §5.4 allows); for a refusal of a request's stream (§5.4.1), record `i` starts at a frame boundary (the later records are read on from their byte 0 as one byte stream, so frames may span them; they need only be unpadded and hold no KeyUpdate). This is what keeps a disclosure from starting inside the provider's own binary bytes (a header block, a PING or GOAWAY payload): the zero bytes of a frame header (§5.4, risk 5) exclude a start inside JSON text only |
 | H10 | the provider's SETTINGS and PING frames, each of which needs a control record of C (SETTINGS ACK, PING ACK), stay within S's control-record allowance (§12.6) over the connection's life |
 | H11 | the provider waits at least 5 s after its handshake for the HTTP/2 preface: S counts a close after the connection head towards the withdrawal of `"2"` only when the head was written within `H2_HEAD_PROMPT` (5 s) of the provider's first byte (§2.1), so a provider with a shorter timer fails honest clients on a slow link and lets a slow client's connections count. The tool writes the head 6 s after the handshake and needs the connection to stay open and answer a request by index |
 
 **H10 in detail.** S lets a connection carry 16 control records, and one more per 10 s since `head_written`,
-with at most 16 unproven at once (§12.6, `CTL_BURST`, `CTL_REFILL`, `MAX_QUEUED_CTL` in
+with at most 16 queued at once (§12.6, `CTL_BURST`, `CTL_REFILL`, `MAX_QUEUED_CTL` in
 `crypto/relay/src/h2_session.rs`; the profile tool keeps a copy). A provider that sends PING or SETTINGS
 more often than every 10 s for long enough uses the allowance up, and S then ends honest clients'
 connections. The tool counts the provider's SETTINGS and PING frames without ACK on the connection it idles
@@ -863,7 +882,8 @@ start of the first header block after C acknowledged the SETTINGS (RFC 7541 §4.
 request block cannot carry: nghttp2 (Node's http2 server) answers it with GOAWAY `COMPRESSION_ERROR` for
 1024 and for 4095 alike, and serves the same request at 4096 and above. Because the value is C's claim, this end does not count towards the
 withdrawal of §2.1 and the deposit is charged like any unused connection. H5 is checked for the idle time
-the node offers: `idle_timeout_s` MUST NOT exceed `h2.idle_secs` (the node keeps it 10 s below, at least 10, so a
+the node offers: `idle_timeout_s` MUST NOT exceed `h2.idle_secs` (the node keeps it 10 s below, at least 10, which
+needs `h2.idle_secs` ≥ 20; a node does not offer `"2"` from a sidecar offer with less, so a
 request it accepts at the end of its idle time reaches the sidecar before the sidecar's own limit), and the operator sets `h2.idle_secs` no
 higher than the idle time the profile check ran with.
 
@@ -881,7 +901,8 @@ ClientHello. π_NK as v2.
 
 The body under `c_ap_1`; the canonical suffix is its own final record. N forwards body records as they
 arrive and holds the final record until π_WIN (one window: the whole record = suffix ‖ `0x17`) verifies.
-A body comes in at most `3 + body_len / 4096` records, the bound of framing `"2"` (§12.6): every client
+A body comes in at most `3 + body_len / 4096` body records (framing `"2"` counts its HEADERS record within
+the same bound, §12.6): every client
 writes full records (16 380 bytes of content) and one for the suffix; N refuses a body in more.
 π_C2S no longer exists.
 
@@ -917,7 +938,9 @@ record, after the handshake flight, must be one it received; a larger value is r
 that every covered record lies in the claimed epoch. A wrong claim cannot help C: the circuit then decrypts N's own ciphertext
 under a key or nonce the provider did not use, which gives pseudorandom bytes, and those must equal the
 public bytes C disclosed. C knows the secret and can compute that plaintext for each claim, but the number
-of claims is bounded (17 counts, one start per record N holds) and each must parse as the strict grammar of
+of claims is bounded (17 counts; one start per server record N received after the handshake flight, so
+`1 + 16·r` claims for r such records: finite, though it grows with the connection's life) and each must
+parse as the strict grammar of
 a usage tail, an error head or a refusing frame (many fixed bytes, §5.4); a pseudorandom string that does
 is negligible. The anchors bind the secret, so C cannot pick another one.
 
@@ -936,7 +959,12 @@ correlations + 6.4 k per block).
 - A connection that ends with no settled request: the deposit is **charged**, except when the end was the
   node's, the sidecar's or the provider's failure and not something C can cause: the provider unreachable,
   `h2` not selected, framing `"2"` withdrawn, a sidecar or node failure, the provider closing an open idle
-  connection (not after control frames of C on it that a provider did not ask for, `after_client_frames`). Then it is released. A provider that closes **during the handshake** is charged: a client
+  connection (not when the close may be C's doing, `after_client_frames`, §12.9: control frames of C that a
+  provider did not ask for; a close less than 10 s after S wrote any record of C, since a record the
+  provider rejects, such as one with a wrong GCM tag, which π_WIN does not cover, is answered within a
+  round trip). Then it is released. A provider that closed an idle connection because C had not yet
+  acknowledged its SETTINGS (the clients send that ACK with their first request) is not offered framing
+  `"2"` (§5.6, H5). A provider that closes **during the handshake** is charged: a client
   can cause that (a bad Finished). A connection a newer setup closed under slot pressure while it was
   unused (§8.4) is charged. §12.10 has every row.
 - The outcome is reported in `closed.deposit = {"msat", "outcome": "released"|"charged", "reason"}` and,
@@ -983,9 +1011,12 @@ there is none:
    whose oldest connection is older). When the asking address holds at least as many as any other address,
    the victim is the asking address's own oldest one.
 
-So a setup never closes a connection of an address that holds fewer evictable unused connections than the
-asking address itself, and a lone unused connection (its address holds one) is closed only when no address
-holds more than one. Within an address, and between addresses that hold as many, the oldest goes first.
+So a setup never closes an **unused** connection of an address that holds fewer evictable unused
+connections than the asking address itself (rule 3 may close a used idle connection of any address: that
+is free for its client). When the node is full (rule 3), a lone unused connection (its address holds one)
+is closed only when no address holds more than one; under rules 1 and 2 the asking address closes its own,
+which may be its lone one. Within an address, and between addresses that hold as many, the oldest goes
+first, except that an asking address holding as many as any closes its own oldest.
 
 An unused connection (no settled request: armed, or open and idle) is *evictable* when its setup is at least
 the minimum age old and nothing of it is under way: no `request` queued or being reserved; no request in
@@ -1000,7 +1031,8 @@ signed offer as `evict_unused_after_s`; a connection keeps the value of the offe
 never closes an unused connection. Eviction happens only when a setup needs the slot, never on a timer.
 
 An evicted unused connection's last frame is `closed` with reason `evicted` and `"unused": true`. Its
-deposit is **always charged** (§12.10 row 13, `evicted`); the signed deposit outcome carries the number of
+deposit is **charged** (§12.10 row 13, `evicted`; rows 1 to 8 come first, so a connection that row 6 already
+marks, a 5xx refusal of the node's own, is released); the signed deposit outcome carries the number of
 evictable unused connections its address held (`evicted: {unused_at_address}`). A request of it that was
 accepted and not yet written in full is released in full (`request_outcome` reason `evicted`).
 
@@ -1039,6 +1071,12 @@ sends no table byte before C uploaded 64 KiB of its MAC-COT traffic (§12.2).
   record the provider must reject (a wrong GCM tag, random bytes, an unsolicited SETTINGS ACK) makes the
   provider close. A provider's close counts as its answer only when C discloses that answer (§5.4.2), so
   holding a slot behind an accepted request and then provoking a close still costs D.
+- *A request the provider answers.* Any answer C discloses settles the request at that answer's price and
+  releases D, also one C provoked (a body the provider rejects with a 400: the abandon fee). The deposit
+  prices connections that carry no request, not the handshake of one that does: with the default fees (0)
+  a connection used for one request, answered or rejected, pays no more than that request. An operator who
+  wants the two-party handshake paid by every connection sets `session_fee_msat` (and the abandon fee,
+  never below it).
   An armed connection also costs its client the 2PC: about 1.1 MB up and 16.4 MB down, plus about 1.5 MB
   each way for the proof channel.
 - *Evicting its own connections.* A party's setup that closes its own connection pays D for it. The node
@@ -1319,7 +1357,7 @@ hex, except inside `params`, where they are arrays of numbers. `http` is always 
 | `h2.probe_path` | canonical path under 127 bytes | the GET of the connection head (§5.2) |
 | `h2.max_requests` | 1..1000, 100 | requests per connection |
 | `h2.max_lifetime_s` | 60..86400, 3600 | a connection is closed at the first settlement after this long since `head_written` |
-| `h2.idle_secs` | 10..3600, 300 | the sidecar's own idle limit; the ceiling of the node's `idle_timeout_s` |
+| `h2.idle_secs` | 20..3600, 300 | the sidecar's own idle limit; the ceiling of the node's `idle_timeout_s` |
 | `h2.kinds` | `["chat"]` (default, not serialized) or `["chat","images"]` (needs `endpoints.images`) | request kinds on a framing-`"2"` connection |
 
 Also required for `"2"`: host under 127 bytes, key at most 119 bytes. Framing `"1.1"` serves chat always and
@@ -1624,7 +1662,8 @@ HTTP/2 frame per record (§5.1), a DATA payload at most 16 375 bytes.
   with `code: "h2_table_size"`, and C falls back to framing `"1.1"` (§2.3).
 - `C → N  {"type":"ctl","frame":"settings_ack"|"ping_ack"|"rst_stream"}`: the next record is that control
   frame (inner lengths 10, 18, 14). `rst_stream` on the current request's stream, once its records are all
-  received. At most 16 unproven control records, and over the connection's life at most 16 control records
+  received. At most 16 queued control records (not yet written: proven ones held behind an unreleased
+  record of the request count too), and over the connection's life at most 16 control records
   plus one more per 10 s since `head_written` (S counts every control record it accepts; the next one ends
   the connection with an `error`, no `fault`). The second limit bounds the proofs a client can have N verify
   without a request or a reservation: at most 376 in a connection of 3600 s. An honest client sends one
@@ -1639,7 +1678,7 @@ HTTP/2 frame per record (§5.1), a DATA payload at most 16 375 bytes.
 - `N → C  {"type":"zk_params","proof":"pi_win","purpose":"records","first_seq":s,"count":c,"params":{"PiWin":…}}`:
   the next unproven queued records, sequence numbers `s … s+c-1`, as many as one π_WIN holds (§7.1
   limits). Sent when the request is complete (control records sent meanwhile join it) or, with no request
-  open, per control record; one at a time, and the next batch after the previous one verified. A long body
+  open, for the control records queued so far (one batch may hold several); one at a time, and the next batch after the previous one verified. A long body
   takes several batches; none of its records is written before the last one verified.
 - `C → N  {"type":"release","n":k,"upto":u}`: the first `u` records of request `k` may be written once
   proven; `u` only grows. C follows the provider's flow control (stream credit = the provider's
@@ -1707,9 +1746,9 @@ connection began (handshake flight included).
   record of the request was written) or GOAWAY(`NO_ERROR`, last-stream-id < stream); `i ≤ S_k` when `S_k`
   is set, else any record N holds; a GOAWAY whose last record arrived before the request's first record was
   written (always so when `S_k` is unset) arrived within the GOAWAY window
-  (§5.4.1: `min(30 s, h2.idle_secs / 4)` after `request_ok`, and under `h2.idle_secs` after N's last write
+  (§5.4.1: less than `min(30 s, h2.idle_secs / 4)` after `request_ok`, and under `h2.idle_secs` after N's last write
   of the head or of a request record; control records do not count) (then `S_k` := the server records received so far, the interval stays empty), and a GOAWAY
-  after the first write is refused when that write came `h2.idle_secs` or more after N's last write of the head
+  after the first write is refused when that write came `h2.idle_secs − 5 s` or more after N's last write of the head
   or of a request record (§5.4.1); the record that ends the refusing frame arrived after `request_ok`,
   except a GOAWAY that raced the request (§5.4.1: at most `W` before `request_ok`, under `h2.idle_secs`
   after N's last write of the head or of a request record, the request not marked; a `RST_STREAM`
@@ -1796,7 +1835,7 @@ After a settled 2xx a framing-`"2"` connection is READY again. Otherwise the con
 | `error_settled` | an error head (both framings) or a refusal (`disclose_reset`, framing `"2"`) was settled |
 | `idle` | no request in flight for the idle limit (the node's `idle_timeout_s`; the sidecar's `h2.idle_secs` behind it) |
 | `max_requests`, `max_lifetime`, `max_bytes` | framing `"2"`: at the settlement that reached `h2.max_requests`, `h2.max_lifetime_s`, or 1 GiB received |
-| `upstream_closed` | the provider closed an open connection with no request in flight; `"after_client_frames": true` when C had control frames written on a connection that carried no request (the close may be C's doing: not row 5 of 12.10); the connection's first SETTINGS ACK and a PING ACK that follows a server record (it may answer the provider's PING) do not count, since a provider asks for the one and ignores the other unasked |
+| `upstream_closed` | the provider closed an open connection with no request in flight; `"after_client_frames": true` on a connection that carried no request when the close may be C's doing (not row 5 of 12.10): C had control frames written that the provider did not ask for (the connection's first SETTINGS ACK and a PING ACK that follows a server record, which may answer the provider's PING, are not such frames: a provider asks for the one and ignores the other unasked); or the close came less than 10 s after S wrote any record of C, these two included (π_WIN proves a record's ciphertext, not its GCM tag, so any record of C can be one the provider rejects and closes on at once) |
 | `evicted` | node only: a newer setup took the slot of this connection (§8.4): an idle, used one (no deposit held), or, with `"unused": true`, one with no settled request past the minimum age (its deposit charged, `evicted`; §12.10 row 13) |
 | `ended` | node only: neither side had a last word (the sidecar's socket ended or was closed by the node without a `closed` or `error`); sent with or without a deposit outcome |
 
@@ -1873,8 +1912,8 @@ request the sidecar or N refused (`request_refused`) has none; neither has a req
 | client address (N) | the peer, or, when the peer is listed in `CONFIDENTIAL_TRUSTED_PROXIES` (`self` adds the host's own addresses), the header `CONFIDENTIAL_CLIENT_IP_HEADER` (default `x-forwarded-for`, its rightmost entry over all lines; another header: its last line). IPv6 addresses count by their /64 |
 | wallet lock (N) | a setup or request waits at most 10 s for the wallet lock before a first-use Cashu token is redeemed; past it 503 with `detail.error = {"type":"wallet_busy","retry_after_s":1}` (a setup: `error`; a request: `request_refused`, which does not mark the connection for §12.10 row 6) |
 | completion margin (N) | `CONFIDENTIAL_RESERVE_MARGIN_TOKENS` (default 16) tokens beyond `max_tokens` in every chat reservation (§12.10) |
-| refused requests | 8 in a row per connection; the ninth ends it (`error` 429) |
-| control records (S, framing `"2"`) | 16 unproven at once; over the connection 16 and one more per 10 s since `head_written` (§12.6); a provider must stay within it (§5.6, H10) |
+| refused requests | 8 in a row per connection; the ninth ends it (`error` 429). Enforced by N (a sidecar run without a node has no such limit) |
+| control records (S, framing `"2"`) | 16 queued at once; over the connection 16 and one more per 10 s since `head_written` (§12.6); a provider must stay within it (§5.6, H10) |
 | `/zk` sockets per connection | 6 |
 
 ### 12.10 Money (N)
@@ -1919,8 +1958,8 @@ settled request, first matching row:
 | 2 | no session slot, the sidecar unreachable, or it refused the setup | released | `not_started` |
 | 3 | the sidecar reported `fault: "upstream"` (the provider unreachable, `h2` not selected, framing `"2"` withdrawn, the provider closed without a byte in answer to the ClientHello in either framing) | released | `provider_unreachable` |
 | 4 | the sidecar reported `fault: "node"`, or its socket ended without `error` or `closed` | released | `sidecar_failure` |
-| 5 | the provider closed the open, idle connection before any request (`closed`, `upstream_closed`, without `after_client_frames`) | released | `provider_closed` |
-| 6 | the node refused a request of this connection with a 5xx **and accepted none after it**, or a settlement's billing write failed | released | `node_failure` |
+| 5 | the provider closed the open, idle connection before any request (`closed`, `upstream_closed`, without `after_client_frames`: no control frame of C the provider did not ask for and no record of C written in the 10 s before the close, §12.9) | released | `provider_closed` |
+| 6 | the node refused a request of this connection with a 5xx of its own reservation path (below) **and accepted none after it**, or a settlement's billing write failed | released | `node_failure` |
 | 7 | a request was written in full (`body_released`) and never settled | released (the reservation is charged) | `request_received` |
 | 8 | not used since 2026-11-24 (§5.4.2): a node before it released the deposit when the provider closed before a request's body was complete with response bytes and no `client_caused`; a provider's answer before the body was complete now settles only when disclosed (a settlement, none of these rows) | released (the request kept the session fee) | `provider_refused` |
 | 9 | a request was accepted and the connection ended before its `body_released` for any other reason, an early provider close with no disclosed answer included (whatever its response bytes) | **charged**; the reservation is released in full (only once the deposit's charge is in the database: a deposit that could not be charged leaves the request its own outcome, the abandon fee) | `request_abandoned` |
@@ -1934,9 +1973,13 @@ threshold (`evicted_released`, with `evicted.charge_from`); current clients acce
 node, and the current node never sends it.
 
 A refused request (4xx) by itself costs nothing; the connection stays, and the deposit follows how the
-connection ends. A 5xx refusal because the node could not reserve marks the connection for row 6; a 5xx about the credential
-the request named (`wallet_busy`, a mint that is unreachable or timed out, a busy swap, a redemption error)
-does not, since the client chose that credential and can provoke it;
+connection ends. Only a 5xx refusal of the node's own reservation path marks the connection for row 6: the
+reservation write failed, the node could not fetch the sidecar's offer, or the node is set to fixed pricing.
+A 5xx that what the request names can bring about does not: one about the credential (`wallet_busy`, a mint
+that is unreachable or timed out, a busy swap, a redemption error, a credential the check could not read), a
+model the node cannot reserve now (no usable context length or price; the node leaves a model without a
+usable context length out of its offer), and any failure the node did not foresee, since the request's
+content may have caused it;
 a later request of the connection that the node accepts (`request_ok`) clears the mark, so a client cannot
 make a connection free of deposit risk by provoking one refusal: a request accepted after it and then
 abandoned is row 9. Rows 3 and 4 come before row 6: a fault the sidecar reports (`"upstream"`, `"node"`) or
@@ -2124,3 +2167,5 @@ is never row 4: that row needs the sidecar's socket to end while the client's is
 | the shipped Venice offer: `h2.idle_secs` 300 (was 390) | §2.1, `docs/SETUP.md` |
 | no wire change (2026-11-24): N garbles only after a complete first OT message, a bounded number at once; an empty multiplexer chunk ends the 2PC or proof channel; a `disclose_head`, `disclose_reset` or `accept` that overtakes the client records' π_WIN result waits for it; the connection's first SETTINGS ACK and a PING ACK after a server record do not make a provider close `after_client_frames` (row 5); a usage event that repeats a key is refused (both clients' parse and S); framing `"1.1"` carries a body in at most `3 + body_len / 4096` records; the images `max_count` of a sidecar offer is 1 to 4; a head template that could render beyond one record is refused at startup; C refuses a protected record whose outer type is not 23 (TLS-21); the clients hold an error receipt before `body_released` and `settled_without_receipt` before it to the abandon fee; a deposit the database could not charge does not pay for the request it ends; the provider obligations of §5.6 on server padding and KeyUpdates | §4, §5.4, §5.6, §8.4, §12.2, §12.10, `FORK-NOTES.md` |
 | no wire change (2026-11-27): a GOAWAY(`NO_ERROR`, last-stream-id below the stream) that reached N at most `W` before `request_ok` and less than `h2.idle_secs` after N's last write of the head or of a request record refuses an unmarked request (the provider's shutdown racing it; settled like a 429, the deposit released); a `RST_STREAM` before `request_ok` still refuses nothing; S keeps the latest server records' arrival times; the clients keep the GOAWAY's record when it arrives while the request is being opened | §5.4.1, §10.1, §12.8, §12.10 |
+| no wire change (2026-11-28), clients: a framing `"1.1"` usage window `R` holds the usage event's line and `data: [DONE]` and nothing before that line; a chunk boundary inside the event's `data: ` leaves no window, and the client discloses nothing (shared vectors `usage-window-vectors.json`, validated by S) | §5.4 |
+| no wire change (2026-12-07), from the Lean formalization (`formal/`): a provider close of a connection that carried no request is marked `after_client_frames` also when it came less than 10 s after S wrote any record of C (a record with a wrong GCM tag, which π_WIN does not cover, is answered at once), so row 5 releases the deposit only for the provider's own close; H5 also asks the provider to keep a connection open with its SETTINGS unacknowledged (as the clients' spares are); `h2.idle_secs` at least 20 (S, N and the clients refuse less; N offers no `"2"` from such a sidecar offer); a GOAWAY after a late first write is refused from `h2.idle_secs − 5 s`; a GOAWAY counts when received less than `W` after `request_ok`; only a 5xx of the node's own reservation path marks row 6; clients refuse an offer whose abandon fee is below its session fee; provider requirements H8 (no frame after END_STREAM; a raw `\ndata: ` only at an event start) and H9 (only record `i` of a refusal at a frame boundary) made explicit; wording of §5.3.1, §7.1, §8.4, §12.6 aligned with the code | §5.3.1, §5.4, §5.4.1, §5.6, §7.1, §8.1, §8.4, §12.6, §12.9, §12.10 |

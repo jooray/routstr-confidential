@@ -291,3 +291,39 @@ export function checkHeadTemplate(tpl: string, upstreamHost: string, kind: "chat
   if (value("connection").toLowerCase() !== "close") fail("π_NK", "template Connection is not close");
   if (value("content-length") !== "{LEN}") fail("π_NK", "template Content-Length is not the body length");
 }
+
+/**
+ * KeyUpdate messages (type 24) that each decrypted post-handshake handshake
+ * record completes, across records: a handshake message may span records
+ * (RFC 8446 §5.1), and the server's key changes after the record that ends
+ * it. One counter per connection, fed every such record in order.
+ */
+export class KeyUpdateCounter {
+  private hdr: number[] = []
+  private type = 0
+  /** Body bytes of the current message still to come; -1 between messages. */
+  private left = -1
+
+  push(content: Uint8Array): number {
+    let n = 0
+    let i = 0
+    while (i < content.length) {
+      if (this.left < 0) {
+        this.hdr.push(content[i++]!)
+        if (this.hdr.length < 4) continue
+        this.type = this.hdr[0]!
+        this.left = (this.hdr[1]! << 16) | (this.hdr[2]! << 8) | this.hdr[3]!
+        this.hdr = []
+      } else {
+        const take = Math.min(this.left, content.length - i)
+        this.left -= take
+        i += take
+      }
+      if (this.left === 0) {
+        if (this.type === 24) n++
+        this.left = -1
+      }
+    }
+    return n
+  }
+}

@@ -66,7 +66,10 @@
 //         record of random bytes as the first body record, the rest of the body not sent), ctl-between
 //         (framing "2": after a settled request, an unsolicited SETTINGS ACK, then the next request at
 //         once). The provider rejects the record (a fatal alert, a GOAWAY with an error code) and
-//         closes; nothing of it is provable, so the request ends as an abandoned one
+//         closes; nothing of it is provable, so the request ends as an abandoned one;
+//         bad-tag-ctl (framing "2", no request: the connection's first SETTINGS ACK goes out with one
+//         bit of its GCM tag flipped, then nothing until the connection ends; the provider's close
+//         must come with `after_client_frames`, so the node charges the deposit, never row 5)
 //       forged refusals (framing "2", `disclose_reset` for a request the provider answered):
 //         refusal-fake (a RST_STREAM(REFUSED_STREAM) it never sent: π_WIN fails), refusal-after-head
 //         (its true bytes up to the response head, then a reset), refusal-probe (a reset of the probe
@@ -103,7 +106,7 @@ import { H2Conn, runHttp2 } from './driver-h2.ts'
 import { MAX_DATA_IN_RECORD, chatPath, checkPiNKParamsH2, type H2OfferBlock } from './h2.ts'
 import { OfferRefused, PROTO, TWOPC, checkOffer as checkOfferTerms, imagesBlock, trustedHosts } from './check-offer.ts'
 import { padBody, pinnedModel, renderChatSuffix, renderImagesSuffix } from './offer.ts'
-import { checkPiNKParams, type ServerPostRecord } from './params.ts'
+import { KeyUpdateCounter, checkPiNKParams, type ServerPostRecord } from './params.ts'
 import { makeReceiptChecker } from './receipt-check.ts'
 import { pubkeyHex, verifySig } from './sig.ts'
 import { depositProblems, missingDepositProblem, missingLastFrameProblem, refusalMarksNodeFailure } from './deposit-check.ts'
@@ -230,6 +233,8 @@ const ADV_MODES: Record<string, Framing[]> = {
   'bad-tag': ['2'], 'bad-record': ['1.1'],
   // An unsolicited SETTINGS ACK written between two requests, the next request's HEADERS right behind it.
   'ctl-between': ['2'],
+  // On a connection with no request, the first SETTINGS ACK with a wrong GCM tag: the provider's close is not row 5.
+  'bad-tag-ctl': ['2'],
   // A refusal (`disclose_reset`) claimed for a request the provider answered:
   'refusal-fake': ['2'], 'refusal-after-head': ['2'], 'refusal-probe': ['2'], 'refusal-later': ['2'],
   'extra-record': ['1.1'],
@@ -523,6 +528,8 @@ class Session {
   // records' key epoch and counts sequence numbers from its start).
   postHandshake = false
   serverPost: ServerPostRecord[] = []
+  /** KeyUpdates in the server's post-handshake handshake records, across record boundaries. */
+  keyUpdates = new KeyUpdateCounter()
   serverPending: Uint8Array = new Uint8Array(0)
   /** Framing "1.1": set once the head is written; the body's records are kept for the π_WIN check. */
   inBody = false
@@ -546,6 +553,8 @@ class Session {
   closedReason: string | undefined
   /** The node's `closed` said the connection was closed for a newer setup while unused (`evicted`, `unused: true`). */
   closedUnused = false
+  /** The `closed` frame said the provider's close may be the client's doing (`after_client_frames`, §12.10 row 5). */
+  closedAfterClientFrames = false
   /** A `request` was sent and is neither refused nor settled. */
   requestOpen = false
   /** That request, as far as the node answered it (for its signed outcome, §12.10). */
@@ -720,6 +729,7 @@ class Session {
     if (m.type === 'closed') {
       this.closedReason = String(m.reason ?? '')
       this.closedUnused = m.unused === true
+      this.closedAfterClientFrames = m.after_client_frames === true
       console.log(`[client ${this.label}] closed: reason=${shown(m.reason)}${m.unused === true ? ' unused=true (closed for a newer setup while unused)' : ''}`)
     }
     this.onRequestOutcome(m)
@@ -1031,7 +1041,7 @@ class Session {
         if (!this.postHandshake || ctx?.type !== 'ciphertext') return
         this.serverPost.push({
           data: ctx.contentType === 'APPLICATION_DATA',
-          keyUpdates: ctx.contentType === 'HANDSHAKE' ? countKeyUpdates(rec.content) : 0,
+          keyUpdates: ctx.contentType === 'HANDSHAKE' ? this.keyUpdates.push(rec.content) : 0,
         })
       },
       onApplicationData: (rec: Uint8Array) => {
@@ -1168,17 +1178,6 @@ function waitForGo(): Promise<void> {
       }
     })
   })
-}
-
-/** KeyUpdate messages (type 24) in a decrypted handshake record. */
-function countKeyUpdates(content: Uint8Array): number {
-  let n = 0
-  let i = 0
-  while (i + 4 <= content.length) {
-    if (content[i] === 24) n++
-    i += 4 + ((content[i + 1]! << 16) | (content[i + 2]! << 8) | content[i + 3]!)
-  }
-  return n
 }
 
 /** Node mode: a request's signed receipt (`receipt-check.ts`) against the signed offer as fetched. */
@@ -1467,7 +1466,7 @@ async function main() {
       )
     })
     results.push(...out.results)
-    lastClosed = s.closedReason === undefined ? undefined : { reason: s.closedReason, unused: s.closedUnused || undefined, idle_ms: out.lingered }
+    lastClosed = s.closedReason === undefined ? undefined : { reason: s.closedReason, unused: s.closedUnused || undefined, after_client_frames: s.closedAfterClientFrames || undefined, idle_ms: out.lingered }
     conns.push({
       sid: s.sid, http: framing, armed: out.armed, requests: out.results.length, phases: s.phases(out.tClaim),
       setup_bytes: s.setupBytes, total_bytes: s.allBytes(), deposit: s.deposit, request_outcome: s.requestOutcome, closed: lastClosed,

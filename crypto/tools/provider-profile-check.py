@@ -113,7 +113,11 @@ Framing "2" (``--h2``, PROTOCOL-V3.md section 5.6):
       header block decodes with an empty dynamic table
   H5  a request naming ``authorization`` by index only is authenticated right
       after the head and again after the idle time; control: the same request
-      with no authorization field is refused (401, 402 or 403)
+      with no authorization field is refused (401, 402 or 403); a second
+      connection idles with no request and the provider's SETTINGS not yet
+      acknowledged (as a client's spare: the clients acknowledge them with
+      their first request) for the node's longest idle time (h2.idle_secs -
+      10) and must stay open and serve that first request
   H6  a request body of the node's body limit passes the provider's flow
       control and is answered
   H7  no response reflects the credential: headers (Huffman decoded),
@@ -1403,9 +1407,12 @@ def h2_body(filler: int = 0, model: str | None = None, extra: str = "") -> str:
     return "{" + MSG + "," + " " * filler + extra + f'"model":"{model or CHEAP}","max_tokens":4,' + STREAM + "}"
 
 
-def h2_open(reset_probe: bool = True, key_update: bool = True) -> h2.H2Client:
-    """A connection up to where the first request may go."""
+def h2_open(reset_probe: bool = True, key_update: bool = True, hold_settings_ack: bool = False) -> h2.H2Client:
+    """A connection up to where the first request may go. With
+    ``hold_settings_ack`` the client acknowledges the provider's SETTINGS only
+    with its first request, as the three client stacks do."""
     c = h2.H2Client(TRANSPORT["h2"](), HOST, KEY)
+    c.hold_settings_ack = hold_settings_ack
     c.open(H2_PROBE, reset_probe)
     if key_update:
         c.key_update()
@@ -1621,6 +1628,24 @@ def run_h2() -> int:
         idler = threading.Thread(target=lambda: a.idle(H2_IDLE), daemon=True)
         idler.start()
 
+    # Connection B idles as a client's spare does: no request yet and the
+    # provider's SETTINGS not yet acknowledged (the clients send that ACK with
+    # their first request). A provider that closes it for the missing ACK
+    # (RFC 9113 §6.5.3) would end honest spares and fails H5.
+    idler_b = None
+    def p_open_b() -> None:
+        b = h2_open(hold_settings_ack=True)
+        conns.append(b)
+        state["b"], state["b_from"] = b, b.tr.now()
+
+    guarded(["H5"], p_open_b)
+    b = state.get("b")
+    if b is not None:
+        # As long as a spare can idle: the node ends an idle connection at
+        # idle_timeout_s, at most h2.idle_secs - 10.
+        idler_b = threading.Thread(target=lambda: b.idle(max(0.0, H2_IDLE - 10)), daemon=True)
+        idler_b.start()
+
     # ---- H6: one large body on a connection of its own.
     def p_big() -> None:
         b = h2_open()
@@ -1694,6 +1719,19 @@ def run_h2() -> int:
         r1, r_no = state["r1"], state["noauth"]
         if a.closed or a.goaway:
             put("H5", "FAIL", f"indexed -> {r1.status}; the provider closed the idle connection within {idle_s:.0f} s{_goaway(a)}")
+            return
+        if b is None or idler_b is None:
+            put("H5", "INCONCLUSIVE", "the connection that idles with its SETTINGS unacknowledged did not open")
+            return
+        idler_b.join()
+        idle_b = b.tr.now() - state["b_from"]
+        if b.closed or b.goaway:
+            put("H5", "FAIL", f"the provider closed a connection idle for {idle_b:.0f} s with no request and its SETTINGS not yet "
+                f"acknowledged (the clients acknowledge them with their first request){_goaway(b)}")
+            return
+        rb = h2_request(b, PATH, h2_body(), f"chat by index after {idle_b:.0f} s idle, SETTINGS acknowledged with it")
+        if not (rb.status == 200 and h2_stream_ok(rb, CHEAP)):
+            put("H5", "FAIL", f"after {idle_b:.0f} s idle with the SETTINGS unacknowledged, the first request -> {rb.status} {snip(rb.text, 60)}")
             return
         state["idle_end"] = a.tr.now()
         r2 = h2_request(a, PATH, h2_body(), f"chat by index after {idle_s:.0f} s idle")
@@ -2095,6 +2133,8 @@ def self_test() -> int:
         ("h2: response headers through the dynamic table fail H4", MockProvider(h2={"dynamic_responses": True}),
          lambda v, rc: rc == 1 and v.get("H4") == "FAIL"),
         ("h2: credential forgotten while idle fails H5", MockProvider(h2={"forget_after_idle": True}),
+         lambda v, rc: rc == 1 and v.get("H5") == "FAIL" and v.get("H2") == "PASS"),
+        ("h2: a SETTINGS timeout on an unacknowledged idle connection fails H5", MockProvider(h2={"settings_timeout": 30.0}),
          lambda v, rc: rc == 1 and v.get("H5") == "FAIL" and v.get("H2") == "PASS"),
         ("h2: an endpoint that needs no credential fails H5 (control)", MockProvider(open_auth=True),
          lambda v, rc: rc == 1 and v.get("H5") == "FAIL"),

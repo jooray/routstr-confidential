@@ -81,6 +81,9 @@ for (const probe_path of ['/api/v1/api_keys', '/api/v1/../v1/models', '/api/v1/m
   throws(() => checkH2Offer({ ...offer, h2: { ...offer.h2, probe_path } }, bases), `probe path ${probe_path}`)
 }
 throws(() => checkH2Offer({ ...offer, h2: { ...offer.h2, idle_secs: 0 } }, bases), 'idle_secs')
+// The node idles idle_secs - 10, at least 10 s: 20 is the smallest.
+throws(() => checkH2Offer({ ...offer, h2: { ...offer.h2, idle_secs: 19 } }, bases), 'idle_secs 19')
+ok(checkH2Offer({ ...offer, h2: { ...offer.h2, idle_secs: 20 } }, bases).idle_secs === 20, 'idle_secs 20')
 throws(() => checkH2Offer({ ...offer, h2: { ...offer.h2, max_requests: 100000 } }, bases), 'max_requests')
 throws(() => checkH2Offer({ ...offer, h2: { ...offer.h2, max_lifetime_s: 30 } }, bases), 'max_lifetime_s')
 ok(checkH2Offer({ ...offer, h2: { probe_path: '/api/v1/models' } }, bases).max_lifetime_s === 3600, 'h2 defaults')

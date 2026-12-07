@@ -1,5 +1,5 @@
 // Offline check of the vendored TLS fork's record rules (FORK PATCH TLS-15,
-// TLS-16, TLS-21, TLS-22) and of what it accepts as a server flight (TLS-17, TLS-18, TLS-19).
+// TLS-16, TLS-21, TLS-22, TLS-23) and of what it accepts as a server flight (TLS-17, TLS-18, TLS-19).
 //
 //   node --experimental-strip-types test/tls-fork-records-check.ts
 //
@@ -37,7 +37,10 @@
 //   - TLS-22: a record of outer type 0 is a record (also when its body comes
 //     in a later read) and is refused, so is an outer type TLS does not
 //     define and a record longer than 2^14 + 256 bytes; a certificate signed
-//     with SHA-1 is refused.
+//     with SHA-1 is refused;
+//   - TLS-23: a handshake message header split across records waits for the
+//     rest; a KeyUpdate ends its record; records read in the same call behind
+//     a close_notify or a fatal alert are dropped.
 //
 // Self-contained: imports only the vendored fork and its dependencies.
 
@@ -52,6 +55,7 @@ import { concatenateUint8Arrays } from '../vendor/tls/lib/utils/generics.js'
 import { getSignatureDataTls13, verifyCertificateChain } from '../vendor/tls/lib/utils/parse-certificate.js'
 import { encryptWrappedRecord } from '../vendor/tls/lib/utils/wrapped-record.js'
 import { loadX509FromDer } from '../vendor/tls/lib/utils/x509.js'
+import { KeyUpdateCounter } from '../src/params.ts'
 
 setCryptoImplementation(webcryptoCrypto)
 x509.cryptoProvider.set(globalThis.crypto)
@@ -707,6 +711,70 @@ for (const [what, first] of [
   const sha1 = await chain('SHA-1')
   check('  the same chain signed with SHA-1 names SHA-1', (sha1.rsaLeaf.cert.signatureAlgorithm as any).hash?.name === 'SHA-1')
   await rejects('a certificate signed with SHA-1 is refused', verify(sha1), /Unsupported hash algorithm: SHA-1/)
+}
+
+{
+  // TLS-23: a handshake message header split across records waits for the
+  // rest (it threw a RangeError and ended the client).
+  const c = await completed()
+  const sAp0 = (c.client.getKeys() as { serverSecret: Uint8Array }).serverSecret
+  const ku = hsMsg(24, [0])
+  let err = ''
+  try {
+    await c.client.handleReceivedBytes(await c.post.seal(ku.slice(0, 2)))
+    await c.client.handleReceivedBytes(await c.post.seal(ku.slice(2)))
+  } catch (e) {
+    err = e instanceof Error ? e.message : String(e)
+  }
+  const next = (c.client.getKeys() as { serverSecret: Uint8Array }).serverSecret
+  check('a KeyUpdate whose header is split across two records rotates the read key', err === '' && !c.client.hasEnded() && !Buffer.from(next).equals(Buffer.from(sAp0)), err)
+}
+{
+  // TLS-23: a KeyUpdate ends its record (RFC 8446 §5.1).
+  const c = await completed()
+  await rejects(
+    'handshake bytes after a KeyUpdate in its record are refused',
+    c.client.handleReceivedBytes(await c.post.seal(concatenateUint8Arrays([hsMsg(24, [0]), hsMsg(24, [0])]))),
+    /after a KeyUpdate/,
+  )
+  check('  the client ended', c.client.hasEnded())
+}
+{
+  // TLS-23: records read in the same call behind a close_notify are dropped.
+  const c = await completed()
+  const both = concatenateUint8Arrays([await c.post.seal(new Uint8Array([0x01, 0x00]), 0x15), await c.post.seal(FORGED, 0x17)])
+  try {
+    await c.client.handleReceivedBytes(both)
+  } catch {
+    /* either way: nothing after the alert may be delivered */
+  }
+  check('application data behind a close_notify in the same read is not delivered', c.appData.length === 0 && c.client.hasEnded())
+}
+{
+  // TLS-23: and behind a fatal alert.
+  const c = await completed()
+  const both = concatenateUint8Arrays([await c.post.seal(new Uint8Array([0x02, 0x28]), 0x15), await c.post.seal(FORGED, 0x17)])
+  try {
+    await c.client.handleReceivedBytes(both)
+  } catch {
+    /* either way */
+  }
+  check('application data behind a fatal alert in the same read is not delivered', c.appData.length === 0 && c.client.hasEnded())
+}
+{
+  // The driver counts a KeyUpdate in the record that ends it, across records
+  // (the epoch a disclosure names).
+  const ku = hsMsg(24, [0])
+  const all = concatenateUint8Arrays([hsMsg(4, new Uint8Array(40).fill(7)), ku])
+  let ok = new KeyUpdateCounter().push(all) === 1
+  for (let a = 1; a < all.length; a++) {
+    const c = new KeyUpdateCounter()
+    ok &&= c.push(all.slice(0, a)) === 0 && c.push(all.slice(a)) === 1
+  }
+  const tricky = hsMsg(4, Uint8Array.from([24, 0, 0, 1, 0, 24, 0, 0, 1, 0]))
+  const c = new KeyUpdateCounter()
+  ok &&= c.push(tricky.slice(0, 6)) === 0 && c.push(tricky.slice(6)) === 0 && c.push(ku) === 1
+  check('KeyUpdates are counted in the record that ends them, across records', ok)
 }
 
 if (failures) {

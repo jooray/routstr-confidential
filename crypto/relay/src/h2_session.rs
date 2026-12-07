@@ -57,6 +57,20 @@ const MAX_HEAD_RECORDS: usize = 8;
 /// rolling tail of `RelayLog`: an error head or refusal near its start can
 /// still be disclosed after a long response body pushed it out of the tail.
 const PINNED_RECORDS: usize = 2 * MAX_HEAD_RECORDS;
+/// A provider close that arrives less than this after N's last write of a
+/// client record, on a connection that carried no request, may be the
+/// provider's answer to that record: a record the provider rejects (a wrong
+/// GCM tag, which π_WIN does not prove; an unsolicited SETTINGS ACK) is
+/// answered within a round trip, far below this bound. Every client record
+/// counts here, also the connection's first SETTINGS ACK and an owed PING
+/// ACK (`H2::client_frames_before_request`).
+pub(crate) const CLIENT_RECORD_ANSWER: std::time::Duration = std::time::Duration::from_secs(10);
+/// A request's first record written this long before `h2.idle_secs` after
+/// N's last write of the head or of a request record, or later, is a late
+/// write (`Req::late_write`): the provider's idle close may cross it in
+/// flight (the one-way delay from N to the provider, and the provider's
+/// timer granularity, are far below this margin).
+pub(crate) const LATE_WRITE_MARGIN: std::time::Duration = std::time::Duration::from_secs(5);
 
 #[derive(Debug, Clone, Copy)]
 enum RecKind {
@@ -151,13 +165,15 @@ struct Req {
     /// record that arrived after the GOAWAY window closed (`goaway_window`):
     /// a GOAWAY in it or later that arrived before the request's first
     /// record was written does not refuse it (it may be the provider's idle
-    /// close). A GOAWAY after the first write is also refused when that write
-    /// came `h2.idle_secs` or more after N's last write of the connection head
-    /// or of a request record (`late_write`).
+    /// close). A GOAWAY after the first write is not a refusal either when
+    /// that write came `h2.idle_secs` less `LATE_WRITE_MARGIN` or more after
+    /// N's last write of the connection head or of a request record
+    /// (`late_write`).
     late_from: Option<usize>,
-    /// N wrote the request's first record no sooner than `h2.idle_secs` after
-    /// its last write of the head or of a request record (`last_req_write`):
-    /// the provider's idle timer may have run out, so a GOAWAY then is not a
+    /// N wrote the request's first record no sooner than `h2.idle_secs` less
+    /// `LATE_WRITE_MARGIN` after its last write of the head or of a request
+    /// record (`last_req_write`): the provider's idle timer may have run out,
+    /// or run out while the record was on its way, so a GOAWAY then is not a
     /// refusal. Control records do not count as activity, since a client can
     /// have them written at will and a provider need not count them.
     late_write: bool,
@@ -214,6 +230,13 @@ pub(crate) struct H2 {
     /// written: not the connection's first SETTINGS ACK, not a PING ACK that
     /// may answer a PING of the provider (`flush`).
     risky_ctl_written: bool,
+    /// When N last wrote a record of the client (any, control records that
+    /// are exempt elsewhere included): `CLIENT_RECORD_ANSWER`.
+    last_client_write: Option<std::time::Instant>,
+    /// The provider closed a connection that carried no request in a way the
+    /// client may have caused (`close_may_be_clients`), set when the close
+    /// arrived.
+    close_after_client: bool,
     /// The client reported the provider's SETTINGS (`settings_seen`).
     settings_seen: bool,
     /// The first request's response began (told to the offer guard once).
@@ -280,6 +303,8 @@ impl H2 {
             head_prompt: false,
             client_written: false,
             risky_ctl_written: false,
+            last_client_write: None,
+            close_after_client: false,
             settings_seen: false,
             responded: false,
             responded_told: false,
@@ -315,15 +340,26 @@ impl H2 {
             && self.head_at.is_some_and(|t| now.saturating_duration_since(t) < H2_OPEN_WINDOW)
     }
 
-    /// The client had a control record written to the provider while the
-    /// connection had carried no request, one whose effect on the provider
-    /// (an unsolicited SETTINGS ACK is a connection error for some servers)
-    /// is the client's. A provider close then is not "the provider closed the
-    /// open, idle connection" (§12.10 row 5). The connection's first SETTINGS
-    /// ACK and a PING ACK after a server record do not count: the provider
-    /// asks for the one, and ignores a PING ACK it did not ask for.
+    /// A provider close of a connection that carried no request may be the
+    /// client's doing, so it is not "the provider closed the open, idle
+    /// connection" (§12.10 row 5):
+    ///
+    /// - the client had a control record written whose effect on the
+    ///   provider is the client's (an unsolicited SETTINGS ACK is a
+    ///   connection error for some servers); the connection's first SETTINGS
+    ///   ACK and a PING ACK after a server record do not count here: the
+    ///   provider asks for the one, and ignores a PING ACK it did not ask for;
+    /// - or the close arrived less than `CLIENT_RECORD_ANSWER` after N's last
+    ///   write of any client record, exempt ones included: a record the
+    ///   provider rejects (a wrong GCM tag, which π_WIN does not prove) is
+    ///   answered within a round trip;
+    /// - or the connection's first SETTINGS ACK was never written and server
+    ///   records arrived after the head: every HTTP/2 server's preface is a
+    ///   SETTINGS frame (RFC 9113 §3.4), so the provider asked for it, and a
+    ///   provider may end a connection whose client never acknowledges it
+    ///   (SETTINGS_TIMEOUT, RFC 9113 §6.5.3).
     pub(crate) fn client_frames_before_request(&self) -> bool {
-        self.risky_ctl_written && self.requests == 0
+        self.requests == 0 && (self.risky_ctl_written || self.close_after_client)
     }
 
     /// No request in flight: an expired deadline is the idle limit.
@@ -842,7 +878,7 @@ async fn flush(
             if q.s_k.is_none() {
                 // The interval starts before the first byte of the request
                 // can reach the upstream.
-                q.late_write = last_req_write.is_some_and(|w| now >= w + idle);
+                q.late_write = last_req_write.is_some_and(|w| now + LATE_WRITE_MARGIN >= w + idle);
                 q.s_k = Some(log.server_app_records);
                 q.interval_open = true;
                 // A control record written outside a request just before: the
@@ -856,6 +892,7 @@ async fn flush(
         h.held -= rec.bytes.len();
         h.client_written = true;
         h.last_write = Some(std::time::Instant::now());
+        h.last_client_write = h.last_write;
         if rec.req_idx > 0 {
             h.last_req_write = h.last_write;
         } else if matches!(rec.kind, RecKind::Ctl(Ctl::SettingsAck)) && !h.settings_acked {
@@ -911,8 +948,9 @@ async fn flush(
         if q.written == 1 {
             let note = format!("request n={} first record written; S_k={}", q.n, q.s_k.unwrap_or(0));
             side(st, note);
-            continue;
         }
+        let h = st.h2.as_mut().expect("checked above");
+        let q = h.req.as_mut().expect("checked above");
         if q.complete && q.written == q.records {
             q.released = true;
             let n = q.n;
@@ -1218,14 +1256,27 @@ pub(crate) const REFUSAL_GRACE: std::time::Duration = std::time::Duration::from_
 /// needs between `request_ok` and its first release (its records are proven
 /// in well under a second to a few seconds) and is the bound when the
 /// provider's idle time is long; a quarter of `idle_secs` keeps the window
-/// clear of short idle times (at the smallest, 10 s, it is 2.5 s).
+/// clear of short idle times (at the smallest, 20 s, it is 5 s).
 /// The window does not judge a GOAWAY after the first write; there a request
-/// whose first record was written `h2.idle_secs` or more after N's last write
-/// of the head or of a request record (`Req::late_write`) is not refused by
-/// it either. Control records do not count: a provider may not count them as
-/// activity, and a client can have them written at will.
+/// whose first record was written `h2.idle_secs` less `LATE_WRITE_MARGIN` or
+/// more after N's last write of the head or of a request record
+/// (`Req::late_write`) is not refused by it either. Control records do not
+/// count: a provider may not count them as activity, and a client can have
+/// them written at will.
 pub(crate) fn goaway_window(idle_secs: u64) -> std::time::Duration {
     std::time::Duration::from_millis((idle_secs * 1000 / 4).min(30_000))
+}
+
+/// A provider close at `now` of a connection that carried no request may be
+/// the client's doing (`H2::client_frames_before_request`) when it arrived
+/// less than `CLIENT_RECORD_ANSWER` after N's last write of a client record
+/// (`last_client_write`). A close for an unacknowledged SETTINGS frame is not
+/// judged here: the clients hold the connection's first SETTINGS ACK until
+/// their first request, and a provider is offered framing "2" only when it
+/// keeps such a connection open for `h2.idle_secs` (`PROTOCOL-V3.md` §5.6,
+/// H5).
+pub(crate) fn close_may_be_clients(last_client_write: Option<std::time::Instant>, now: std::time::Instant) -> bool {
+    last_client_write.is_some_and(|w| now.saturating_duration_since(w) < CLIENT_RECORD_ANSWER)
 }
 
 /// The longest GOAWAY window (`goaway_window`): how long N keeps a server
@@ -1247,10 +1298,10 @@ const RECENT_RECORDS: usize = 256;
 /// was a response on the stream. Before any of the request was written only
 /// the GOAWAY form counts (the provider cannot reset a stream it never saw),
 /// and the interval is then fixed, empty, at the disclosure. A GOAWAY also
-/// does not refuse a request whose first record N wrote `h2.idle_secs` or
-/// more after its last write of the head or of a request record
-/// (`Req::late_write`): the provider's idle close may already have been on
-/// its way. Control records do not count as activity: a client can have them
+/// does not refuse a request whose first record N wrote `h2.idle_secs` less
+/// `LATE_WRITE_MARGIN` or more after its last write of the head or of a
+/// request record (`Req::late_write`): the provider's idle close may already
+/// have been on its way, or cross that record in flight. Control records do not count as activity: a client can have them
 /// written at will, and a provider need not count them. A refusing frame
 /// received before `request_ok` refuses the request only as a GOAWAY that
 /// arrived at most the GOAWAY window before it and less than `h2.idle_secs`
@@ -1587,6 +1638,9 @@ pub(crate) fn tcp_closed(st: &mut Session, to_client: &mpsc::UnboundedSender<Mes
     let h = st.h2.as_mut().ok_or_else(|| anyhow!("not a framing-2 connection"))?;
     h.tcp_closed = true;
     let (last_req_write, window) = (h.last_req_write, goaway_window(h.cfg.idle_secs));
+    if h.requests == 0 {
+        h.close_after_client = close_may_be_clients(h.last_client_write, std::time::Instant::now());
+    }
     match &h.req {
         None => h.closing = Some("upstream_closed"),
         Some(q) if !q.released => {
@@ -1852,6 +1906,75 @@ mod tests {
         assert!(h.client_frames_before_request());
         h.requests = 1;
         assert!(!h.client_frames_before_request());
+    }
+
+    /// A provider close of a connection that carried no request is flagged
+    /// when it arrives less than `CLIENT_RECORD_ANSWER` after N's last write
+    /// of a client record, the exempt ones included (a record with a wrong GCM
+    /// tag is answered within a round trip). An idle close long after the
+    /// client's last record, or with no record of the client written (the
+    /// clients hold the first SETTINGS ACK until their first request), is not
+    /// flagged.
+    #[test]
+    fn a_close_that_may_answer_a_client_record_is_flagged() {
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let secs = std::time::Duration::from_secs;
+        let close = |last: Option<std::time::Duration>, acked: bool, requests: u32| {
+            let mut st = open_session(300);
+            let h = st.h2.as_mut().unwrap();
+            (h.req, h.requests) = (None, requests);
+            h.app_records = 3;
+            h.settings_acked = acked;
+            h.last_client_write = last.map(|d| std::time::Instant::now().checked_sub(d).unwrap());
+            tcp_closed(&mut st, &tx).unwrap();
+            let h = st.h2.as_ref().unwrap();
+            assert_eq!(h.closing, Some("upstream_closed"));
+            h.client_frames_before_request()
+        };
+        // (b) A close right after a client record, even the exempt first
+        // SETTINGS ACK.
+        assert!(close(Some(secs(0)), true, 0));
+        assert!(close(Some(CLIENT_RECORD_ANSWER - secs(1)), true, 0));
+        // The honest idle close: the client's last record long before, or
+        // none written (the first SETTINGS ACK held for the first request).
+        assert!(!close(Some(secs(200)), true, 0));
+        assert!(!close(Some(CLIENT_RECORD_ANSWER), true, 0));
+        assert!(!close(None, false, 0));
+        // A connection that carried a request is judged by its requests.
+        assert!(!close(Some(secs(0)), false, 1));
+        let now = std::time::Instant::now();
+        assert!(close_may_be_clients(Some(now), now));
+        assert!(!close_may_be_clients(Some(now), now + CLIENT_RECORD_ANSWER));
+        assert!(!close_may_be_clients(None, now));
+    }
+
+    /// The exempt first SETTINGS ACK, written by `flush`, starts the
+    /// `CLIENT_RECORD_ANSWER` bound: a provider close at once (as for a
+    /// record with a wrong tag) is flagged, one long after is not.
+    #[tokio::test]
+    async fn a_close_right_after_the_first_settings_ack_is_flagged() {
+        let app = app_state(true);
+        let (sh, _ev) = shared(&app);
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let (mut w, _up) = upstream().await;
+        for (what, long_ago) in [("at once", false), ("long after", true)] {
+            let mut log = RelayLog::default();
+            let mut st = open_session(300);
+            let h = st.h2.as_mut().unwrap();
+            (h.req, h.requests) = (None, 0);
+            feed(&mut st, &mut log, &[1u8; 40]);
+            on_ctl(&mut st, "settings_ack").unwrap();
+            client_bytes(&mut st, &record(10)).unwrap();
+            pump(&sh, &tx, &mut st, &log, &mut w).await.unwrap();
+            prove(&app, &sh, &tx, &mut st, &log, &mut w, "pi_win").await.unwrap();
+            let h = st.h2.as_mut().unwrap();
+            assert!(h.queue.is_empty() && h.settings_acked && !h.risky_ctl_written, "{what}");
+            if long_ago {
+                h.last_client_write = std::time::Instant::now().checked_sub(std::time::Duration::from_secs(200));
+            }
+            tcp_closed(&mut st, &tx).unwrap();
+            assert_eq!(st.h2.as_ref().unwrap().client_frames_before_request(), !long_ago, "{what}");
+        }
     }
 
     /// On a connection without a request, the first SETTINGS ACK and a PING
@@ -2131,6 +2254,28 @@ mod tests {
         assert_eq!(texts(&mut rx).iter().filter(|m| m["type"] == "body_released").count(), 1);
         // The same proof cannot be claimed twice.
         assert!(sh.claim_proof("pi_win").is_err());
+    }
+
+    /// A request of one record (none exists today: chat and images have a
+    /// body) is released by its first and only write: `flush` checks for
+    /// `body_released` on every write of a request record.
+    #[tokio::test]
+    async fn a_one_record_request_is_released_by_its_first_write() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (mut w, mut up) = upstream().await;
+        let log = RelayLog::default();
+        let mut st = session_with_request(0, "");
+        let h = st.h2.as_mut().unwrap();
+        let bytes = record(20);
+        h.queue.push_back(Rec { seq: 0, bytes: bytes.clone(), kind: RecKind::Headers, proven: true, req_idx: 1, stream: 3 });
+        h.held = bytes.len();
+        let q = h.req.as_mut().unwrap();
+        (q.records, q.complete, q.upto) = (1, true, 1);
+        flush(&tx, &mut st, &log, &mut w).await.unwrap();
+        assert_eq!(read_some(&mut up).await, bytes);
+        let q = st.h2.as_ref().unwrap().req.as_ref().unwrap();
+        assert!(q.written == 1 && q.released);
+        assert_eq!(texts(&mut rx).iter().filter(|m| m["type"] == "body_released").count(), 1);
     }
 
     #[tokio::test]
@@ -3356,9 +3501,10 @@ mod tests {
     /// request unwritten until just before the provider's idle timer fires,
     /// releases one record, and the provider's GOAWAY (already in flight)
     /// arrives after that write. It does not refuse the request when the first
-    /// record was written `h2.idle_secs` or more after N's last write of the
-    /// head or of a request record; a fresh last write is accepted, and a
-    /// control record does not count as that activity.
+    /// record was written `h2.idle_secs` less `LATE_WRITE_MARGIN` or more after
+    /// N's last write of the head or of a request record (so a first write
+    /// that crosses the idle close in flight is late too); an earlier one is
+    /// accepted, and a control record does not count as that activity.
     #[tokio::test]
     async fn a_goaway_after_a_late_first_write_does_not_refuse_the_request() {
         let app = app_state(true);
@@ -3367,15 +3513,21 @@ mod tests {
         let (mut w, _up) = upstream().await;
         let idle = st_idle_secs(&open_session(300));
         let past = |d: std::time::Duration| std::time::Instant::now().checked_sub(d).unwrap();
-        for (what, stale) in [("late first write", true), ("fresh last write", false)] {
+        let secs = std::time::Duration::from_secs;
+        let margin = LATE_WRITE_MARGIN;
+        for (what, ago, stale) in [
+            ("past the idle time", secs(idle + 1), true),
+            ("inside the margin", secs(idle) - margin + secs(1), true),
+            ("just before the margin", secs(idle) - margin - secs(1), false),
+            ("fresh last write", std::time::Duration::ZERO, false),
+        ] {
             let mut log = RelayLog::default();
             let mut st = open_session(300);
             for c in [&[1u8; 40][..], &[2; 900]] {
                 feed(&mut st, &mut log, c);
             }
             send_request(&mut st, 300);
-            st.h2.as_mut().unwrap().last_req_write =
-                Some(if stale { past(std::time::Duration::from_secs(idle + 1)) } else { std::time::Instant::now() });
+            st.h2.as_mut().unwrap().last_req_write = Some(past(ago));
             on_release(&mut st, 1, 1).unwrap();
             pump(&sh, &tx, &mut st, &log, &mut w).await.unwrap();
             prove(&app, &sh, &tx, &mut st, &log, &mut w, "pi_win").await.unwrap();

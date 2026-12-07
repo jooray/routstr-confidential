@@ -41,6 +41,11 @@ pub const MAX_FRAME: usize = 1 << 14;
 /// a record holds 2^14 plaintext bytes.
 pub const MAX_DATA_IN_RECORD: usize = (1 << 14) - 9;
 
+/// The smallest `h2.idle_secs`: the node's idle time is `idle_secs - 10`
+/// (10 s below the provider's idle time, so that the node, not the provider,
+/// ends an idle connection) and is itself at least 10 s.
+pub const MIN_IDLE_SECS: u64 = 20;
+
 /// The offer's `h2` block.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct H2Block {
@@ -119,8 +124,8 @@ impl H2Block {
         if key_len + 7 >= 127 {
             bail!("h2: a key of {key_len} bytes does not fit the head's one-byte string length");
         }
-        if !(10..=3600).contains(&self.idle_secs) {
-            bail!("h2 idle_secs {} outside 10..=3600", self.idle_secs);
+        if !(MIN_IDLE_SECS..=3600).contains(&self.idle_secs) {
+            bail!("h2 idle_secs {} outside {MIN_IDLE_SECS}..=3600", self.idle_secs);
         }
         if !(60..=MAX_LIFETIME.as_secs()).contains(&self.max_lifetime_s) {
             bail!("h2 max_lifetime_s {} outside 60..=86400", self.max_lifetime_s);
@@ -681,6 +686,13 @@ mod tests {
         assert!(ok.validate("api.venice.ai", 120).is_err());
         assert!(ok.validate("bad host", 42).is_err());
         assert!(H2Block { idle_secs: 5, ..ok.clone() }.validate("h", 42).is_err());
+        // The node idles `idle_secs - 10`, at least 10 s: 20 is the smallest.
+        for bad in [10, 19, 3601] {
+            assert!(H2Block { idle_secs: bad, ..ok.clone() }.validate("h", 42).is_err(), "{bad}");
+        }
+        for good in [MIN_IDLE_SECS, 3600] {
+            H2Block { idle_secs: good, ..ok.clone() }.validate("h", 42).unwrap();
+        }
         assert!(H2Block { max_requests: 0, ..ok.clone() }.validate("h", 42).is_err());
         // The kinds: chat, or chat and images, nothing else.
         let kinds = |k: &[&str]| H2Block { kinds: k.iter().map(|s| s.to_string()).collect(), ..ok.clone() };

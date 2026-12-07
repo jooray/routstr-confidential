@@ -70,14 +70,19 @@ function parseChunks(b: Uint8Array): { start: number; data: Uint8Array }[] | nul
   }
 }
 
-/** The usage event that ends an SSE body (before `data: [DONE]`), or null when there is none the rule accepts. */
+/**
+ * The usage event of a disclosure window's SSE data, when that data is
+ * exactly `data: ` + the event's line + a blank line + `data: [DONE]` (no
+ * byte of an earlier line: the window is disclosed to the node in
+ * plaintext), else null. Vectors: crypto/conformance/usage-window-vectors.json.
+ */
 function usageEventOf(joined: Uint8Array): any | null {
   const text = Buffer.from(joined).toString('utf8')
-  const tail = 'data: [DONE]\n\n'
-  if (!text.endsWith(tail)) return null
-  const before = text.slice(0, text.length - tail.length)
-  const idx = before.lastIndexOf('data: ')
-  const evText = (idx >= 0 ? before.slice(idx + 6) : before).trim()
+  const tail = '\n\ndata: [DONE]\n\n'
+  if (!text.startsWith('data: ') || !text.endsWith(tail) || text.length < 6 + tail.length) return null
+  const line = text.slice(6, text.length - tail.length)
+  if (line.includes('\n') || line.includes('\r')) return null
+  const evText = line.trim()
   if (!evText) return null
   try {
     const v = parseUsageEvent(evText)
@@ -85,10 +90,6 @@ function usageEventOf(joined: Uint8Array): any | null {
   } catch {
     return null
   }
-}
-
-function endsWithUsageEvent(joined: Uint8Array): boolean {
-  return usageEventOf(joined) !== null
 }
 
 /**
@@ -122,8 +123,10 @@ function dechunkLineStart(r: Uint8Array): Uint8Array | null {
 }
 
 export function extractR(b: Uint8Array): Uint8Array | null {
+  // The body starts past the final head (after any 1xx interim heads).
+  const headStart = finalHeadOffset(b)
   let bodyStart = 0
-  for (let i = 0; i + 3 < b.length; i++) {
+  for (let i = headStart; i + 3 < b.length; i++) {
     if (b[i] === 13 && b[i + 1] === 10 && b[i + 2] === 13 && b[i + 3] === 10) {
       bodyStart = i + 4
       break
@@ -138,16 +141,16 @@ export function extractR(b: Uint8Array): Uint8Array | null {
     if (body[i] !== 10 || body[i + 1] !== 100) continue
     const r = body.subarray(i)
     const joined = dechunkLineStart(r)
-    if (!joined || !endsWithUsageEvent(joined)) continue
-    const text = Buffer.from(joined).toString('utf8')
-    if (text.startsWith('data: ') && text.indexOf('\n\ndata: ') === text.lastIndexOf('\n\ndata: ')) return r
+    if (joined && usageEventOf(joined) !== null) return r
   }
+  // A chunk that starts with the usage event's line. When a chunk boundary
+  // splits its `data: `, no window holds the event alone: none is returned
+  // (a window from an earlier chunk would carry the answer to the node).
   for (let i = all.length - 1; i >= 0; i--) {
     const r = body.subarray(all[i].start)
     const chunks = parseChunks(r)
     if (!chunks) continue
-    const joined = concat(...chunks.map((c) => c.data))
-    if (endsWithUsageEvent(joined)) return r
+    if (usageEventOf(concat(...chunks.map((c) => c.data))) !== null) return r
   }
   return null
 }
