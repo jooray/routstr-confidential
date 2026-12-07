@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Routstr Confidential: KI-Inferenz, die der Routstr-Node nicht lesen kann</title>
+<meta name="description" content="Ein Routstr-Node bedient eine LLM-Anfrage, ohne Prompt oder Antwort zu sehen, und Sie erhalten nie seinen API-Schlüssel des Anbieters. Zwei-Parteien-Berechnung des TLS-Key-Schedules, Zero-Knowledge-Beweise, keine vertrauenswürdige Hardware.">
+<link rel="canonical" href="https://cypherpunk.today/routstr-confidential/de/">
+<link rel="alternate" hreflang="en" href="https://cypherpunk.today/routstr-confidential/">
+<link rel="alternate" hreflang="sk" href="https://cypherpunk.today/routstr-confidential/sk/">
+<link rel="alternate" hreflang="cs" href="https://cypherpunk.today/routstr-confidential/cs/">
+<link rel="alternate" hreflang="de" href="https://cypherpunk.today/routstr-confidential/de/">
+<link rel="alternate" hreflang="es" href="https://cypherpunk.today/routstr-confidential/es/">
+<link rel="alternate" hreflang="x-default" href="https://cypherpunk.today/routstr-confidential/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Routstr Confidential: KI-Inferenz, die der Routstr-Node nicht lesen kann">
+<meta property="og:description" content="Ein Routstr-Node bedient eine LLM-Anfrage, ohne Prompt oder Antwort zu sehen, und Sie erhalten nie seinen API-Schlüssel des Anbieters. Zwei-Parteien-Berechnung des TLS-Key-Schedules, Zero-Knowledge-Beweise, keine vertrauenswürdige Hardware.">
+<meta property="og:url" content="https://cypherpunk.today/routstr-confidential/de/">
+<meta property="og:image" content="https://cypherpunk.today/routstr-confidential/img/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:locale" content="de_DE">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Routstr Confidential: KI-Inferenz, die der Routstr-Node nicht lesen kann">
+<meta name="twitter:description" content="Ein Routstr-Node bedient eine LLM-Anfrage, ohne Prompt oder Antwort zu sehen, und Sie erhalten nie seinen API-Schlüssel des Anbieters. Zwei-Parteien-Berechnung des TLS-Key-Schedules, Zero-Knowledge-Beweise, keine vertrauenswürdige Hardware.">
+<meta name="twitter:image" content="https://cypherpunk.today/routstr-confidential/img/og.jpg">
+<link rel="icon" href="../img/icon-512.png">
+<link rel="apple-touch-icon" href="../img/apple-touch-icon.png">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<a class="skip" href="#main">Zum Inhalt springen</a>
+<header class="top"><div class="wrap">
+<a class="brand" href="../"><img src="../img/icon-512.png" width="32" height="32" alt="">Routstr Confidential</a>
+<nav aria-label="Sprache"><ul class="langs"><li><a href="../" hreflang="en" lang="en" title="English">en</a></li><li><a href="../sk/" hreflang="sk" lang="sk" title="Slovenčina">sk</a></li><li><a href="../cs/" hreflang="cs" lang="cs" title="Čeština">cs</a></li><li><a href="../de/" hreflang="de" lang="de" title="Deutsch" aria-current="page">de</a></li><li><a href="../es/" hreflang="es" lang="es" title="Español">es</a></li></ul></nav>
+</div></header>
+<div class="hero"><img src="../img/banner.webp" width="1440" height="611" alt="Routstr Confidential"></div>
+<main id="main" class="wrap">
+<section class="first">
+<h1>Der Routstr-Node bedient Ihren Prompt. Er liest ihn nicht.</h1>
+<p class="sub">Vertrauliche Inferenz für Routstr, den dezentralen LLM-Marktplatz, bezahlt mit Cashu. Der Node sieht weder Prompt noch Antwort, und Sie erhalten nie den API-Schlüssel des Anbieters, den der Node nutzt.</p>
+<div class="btns"><a class="btn p" href="https://github.com/jooray/routstr-confidential">Quellcode auf GitHub</a><a class="btn" href="https://jooray.github.io/routstr-confidential-pwa/">Demo-App ausprobieren</a><a class="btn" href="https://jooray.github.io/routstr-confidential-pwa/testing/">Testanleitung</a></div>
+</section>
+<section><h2>Was es ist</h2><p>Routstr-Nodes verkaufen den Zugang zu KI-Anbietern wie Venice weiter und werden in Cashu bezahlt. Normalerweise sieht der Node jeden Prompt und jede Antwort, und der Client muss ihm glauben, dass er das gewünschte Modell ausgeführt hat. Routstr Confidential ändert das für Anfragen, bei denen Sie es verlangen.</p><p>Es ist ein Software-Upgrade des Nodes und von routstrd (dem Client-Daemon). Es braucht keine besondere Hardware, keine Enklave und kein neues Konto. Das Protokoll hat auch eine Formalisierung in Lean 4.</p></section>
+<section><h2>So funktioniert es</h2><ul class="cards"><li><h3>Sie sprechen über den Node mit dem Anbieter</h3><p>Ihr Client ist der TLS-1.3-Client des Anbieters. Der Node reicht verschlüsselte Records weiter und schreibt selbst nur einen: den, der seinen API-Schlüssel trägt.</p></li><li><h3>Der Key Schedule wird gemeinsam berechnet</h3><p>Client und Node berechnen den TLS-Key-Schedule zusammen (Zwei-Parteien-Berechnung). Der Node erhält nur den Schlüssel für diesen einen Record. Die Schlüssel für Ihren Prompt und die Antwort erhält nur Ihr Client.</p></li><li><h3>Beweise legen fest, was jede Seite schreiben darf</h3><p>Zero-Knowledge-Beweise zeigen, dass der Record des Nodes zu einer veröffentlichten Vorlage passt und dass der Node nichts von Ihrem schreibt, bevor bewiesen ist, dass Ihre Records dem Vereinbarten entsprechen (Modell, Token-Limit).</p></li><li><h3>Abgerechnet wird nach den Zahlen des Anbieters</h3><p>Ihr Client legt die vom Anbieter gemeldete Nutzung mit einem Beweis offen, und der Node rechnet zu den vorher signierten Preisen ab. Der API-Schlüssel des Nodes bleibt beim Node.</p></li></ul></section>
+<section><h2>Was der Node weiterhin sieht und was ungelöst ist</h2><p>Der Node sieht Ihre Prompts und Antworten nicht und kann sie nicht ändern, ohne dass der Anbieter die Anfrage ablehnt oder Ihr Client es bemerkt. Er sieht aber weiterhin, welchen Anbieter und welches Modell Sie nutzen, wann, wie lang eine Anfrage ist, welche Anfragen eine Verbindung teilen und die Größe jedes gestreamten Stücks, was einen Teil einer Antwort verraten kann.</p><p>Der Anbieter sieht Ihren Prompt wie immer. Der Node kann den Dienst verweigern oder nach einer fehlgeschlagenen Anfrage Geld behalten; dagegen hilft sein Ruf. Zu Beginn einer Verbindung könnte der Node unbemerkt zusätzliche Records schreiben; sie tragen keinen Inhalt von Ihnen, könnten aber ändern, wie der Anbieter ihn behandelt.</p><p>Die Zwei-Parteien-Berechnung, die HTTP/2-Regeln und die Beweise sind neu, haben keinen veröffentlichten Sicherheitsbeweis und wurden nicht extern geprüft. Ein betrügerischer Node könnte höchstens 3 Bit pro Verbindung über einmalige Werte erfahren, nach einem Argument, das noch kein Beweis ist. Eine Verbindung zu öffnen kostet etwa 16 MB Download. Siehe die <a href="https://github.com/jooray/routstr-confidential/blob/main/docs/SECURITY-CLAIMS.md">Sicherheitsaussagen</a> (Englisch).</p></section>
+<section><h2>Drei häufige Einwände</h2><details><summary>Kann der Node meine Tool-Aufrufe, den System-Prompt oder Nachrichten ändern?</summary><p>Nein. Ihre Anfrage ist mit Schlüsseln verschlüsselt, die nur Ihr Client hat; änderte der Node ein einziges Byte, würde der Anbieter sie ablehnen. Ihr Client prüft zudem jeden Teil der Antwort, sodass eine veränderte Antwort erkannt und verworfen wird.</p></details><details><summary>Kann der Node das Modell gegen ein billigeres tauschen oder mir ein teureres berechnen?</summary><p>Nein. Modellname und Token-Limit stehen am Ende Ihrer verschlüsselten Anfrage, und der Node hält sie zurück, bis Ihr Client bewiesen hat, dass diese Teile der Vereinbarung entsprechen. Die Rechnung ist der Nutzungsbericht des Anbieters zu den vom Node signierten Preisen. Die Ausnahme ist eine fehlgeschlagene Anfrage, bei der der Node den reservierten Betrag behalten kann.</p></details><details><summary>Kann der Node meine Prompts und Antworten lesen?</summary><p>Nein, er verarbeitet nur Chiffretext, und die Schlüssel verlassen Ihren Rechner nie. Metadaten wie Anbieter, Modell, Zeitpunkt und Größen sieht er aber, wie oben beschrieben.</p></details></section>
+<section><h2>Ausprobieren</h2><p>Ein Node mit dieser Funktion läuft auf <a href="https://routstr.cypherpunk.today">routstr.cypherpunk.today</a>. Die Demo-App verbindet sich im Browser damit; die <a href="https://jooray.github.io/routstr-confidential-pwa/testing/">Testanleitung</a> sagt, was zu prüfen ist. Für einen eigenen Node oder routstrd beginnen Sie mit den <a href="https://github.com/jooray/routstr-confidential/blob/main/docs/SETUP.md">Einrichtungshinweisen</a> (Englisch).</p>
+<h3>Im Routstr-Upstream</h3><p>Der Code ist Routstr als drei Pull Requests vorgeschlagen, noch nicht gemergt:</p><ul class="plain"><li><a href="https://github.com/Routstr/routstr-core/pull/855">Routstr/routstr-core#855</a></li><li><a href="https://github.com/Routstr/routstr-sdk/pull/112">Routstr/routstr-sdk#112</a></li><li><a href="https://github.com/Routstr/routstrd/pull/155">Routstr/routstrd#155</a></li></ul></section>
+<section id="video"><h2>Video</h2><p>Ein kurzes illustriertes Video erklärt das Protokoll als Zaubershow. Es ist im Blogbeitrag eingebettet und wird dort abgespielt:</p>
+<!-- VIDEO PLACEHOLDER: the Vimeo videos (en 1235021232, sk 1235021230) allow embedding only on juraj.bednar.io,
+     so they show "Sorry" here. Replace this link with an embed once the video is public or hosted elsewhere. -->
+<a class="vid" href="https://juraj.bednar.io/en/blog-en/2026/10/12/seven-magic-tricks-inside-one-ai-request/">„Seven magic tricks inside one AI request“ ansehen</a></section>
+<section id="posts"><h2>Blogbeiträge</h2><p class="note">Die Beiträge sind auf Englisch.</p><ul class="plain"><li><span class="post-date">2026-10-10</span><a href="https://juraj.bednar.io/en/blog-en/2026/10/10/confidential-inference-on-routstr-without-trusted-hardware/" hreflang="en">Confidential inference on Routstr without trusted hardware</a></li><li><span class="post-date">2026-10-12</span><a href="https://juraj.bednar.io/en/blog-en/2026/10/12/seven-magic-tricks-inside-one-ai-request/" hreflang="en">Seven magic tricks inside one AI request</a></li></ul></section>
+<section id="nostr" aria-labelledby="nostr-h"><h2 id="nostr-h">Neuigkeiten auf Nostr</h2><p>Das Projekt schreibt auf Nostr, einem offenen Netz, das keiner Firma gehört. Ihr Browser lädt die neuesten Beiträge direkt von Relays; diese Seite hat keinen eigenen Server und setzt keine Cookies.</p>
+<div class="nostr-feed" data-nostr-live data-nprofile="nprofile1qqst8jx6kdxhevey9e8pphgeu54s69jh6c42ggj8e2lx2pwsjlfudrspr3mhxue69uhkummnw3ezucmewp5x2unsw4hxktn5dajxz7gpzemhxue69uhhyetvv9ujuurjd9kkzmpwdejhgkwj5jy" data-limit="4" data-lang="de" data-layout="list" data-relays="wss://nostr.cypherpunk.today,wss://relay.primal.net"></div>
+<ul class="plain"><li><a href="https://njump.me/nprofile1qqst8jx6kdxhevey9e8pphgeu54s69jh6c42ggj8e2lx2pwsjlfudrspr3mhxue69uhkummnw3ezucmewp5x2unsw4hxktn5dajxz7gpzemhxue69uhhyetvv9ujuurjd9kkzmpwdejhgkwj5jy">Profil auf njump.me</a></li><li>routstr-confidential@cypherpunk.today</li><li>Zaps: routstr-confidential@pay.cypherpunk.today</li></ul></section>
+</main>
+<footer><div class="wrap">
+<p>Von <a href="https://juraj.bednar.io/en/">Juraj Bednar</a>. <a href="https://github.com/jooray/routstr-confidential">GitHub</a> · <a href="https://routstr.ai">Routstr</a> · <a href="https://juraj.bednar.io/showcase/">Verwandt</a></p>
+<ul aria-label="Sprache"><li><a href="../" hreflang="en" lang="en">English</a></li><li><a href="../sk/" hreflang="sk" lang="sk">Slovenčina</a></li><li><a href="../cs/" hreflang="cs" lang="cs">Čeština</a></li><li><a href="../de/" hreflang="de" lang="de" aria-current="page">Deutsch</a></li><li><a href="../es/" hreflang="es" lang="es">Español</a></li></ul>
+</div></footer>
+<script src="../nostr-live.js?v=1.0.1" defer></script>
+</body>
+</html>
