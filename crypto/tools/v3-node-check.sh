@@ -118,6 +118,10 @@
 #                           proven body held back. The provider rejects the record (a TLS alert, counted
 #                           as response bytes) and closes; nothing of it is provable: an abandoned
 #                           request, D charged (`request_abandoned`) or A kept, never `provider_refused`
+#   h2-t-bad-tag-ctl        no request: the connection's first SETTINGS ACK written with a wrong GCM
+#                           tag; the provider rejects it and closes at once. The sidecar's close
+#                           carries `after_client_frames`: D charged (`unused`), never released as
+#                           the provider closing an open, idle connection
 #   h11-t-bad-record        request 1: a record of random bytes as the first body record, the rest
 #                           not sent: the same, D charged (`request_abandoned`)
 #  cancel and reuse (a force-stopped request whose credential reference a later one rides on)
@@ -590,6 +594,7 @@ run_case h2-m-ctl-flood      "attack:2:0:unused:more control records" "$B" none 
 run_case h2-m-hold-body      "attack:2:1:abandoned:."              "$B" none -- --http 2 --adv hold-body
 run_case h2-t-bad-tag        "attack:2:1:abandoned:before the request was complete" "$B" none -- --http 2 --adv bad-tag
 run_case h2-t-bad-tag-2      "attack:2:2:abandoned:before the request was complete" "$B" none -- --http 2 --requests 2 --adv bad-tag --adv-at 2
+run_case h2-t-bad-tag-ctl    "attack:2:0:unused:connection ended" "$B" none -- --http 2 --adv bad-tag-ctl
 run_case h11-t-bad-record    "attack:1.1:1:abandoned:before the request was complete" "$B" none -- --http 1.1 --adv bad-record
 run_case h11-c-suffix        "attack:1.1:1:abandoned:pi_win failed" "$B" none -- --http 1.1 --adv suffix
 run_case h11-c-model-swap    "attack:1.1:1:abandoned:."             "$B" none -- --http 1.1 --adv suffix --adv-suffix-model "$SWAP_MODEL"

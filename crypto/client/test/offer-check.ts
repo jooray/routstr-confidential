@@ -154,5 +154,22 @@ console.log('offer-check: ok')
   assert.equal(checkOffer({ ...node, evict_unused_after_s: 0 }, { ...policy, nodeMode: true }).deposit, 2000)
   assert.throws(() => checkOffer({ ...node, evict_unused_after_s: -1 }, { ...policy, nodeMode: true }), /evict_unused_after_s/)
   assert.throws(() => checkOffer({ ...node, evict_unused_after_s: '60' }, { ...policy, nodeMode: true }), /evict_unused_after_s/)
+  // The fees: each absent (0) or a non-negative integer, the abandon fee never below the session fee.
+  const fees = (f: object) => checkOffer({ ...node, ...f }, { ...policy, nodeMode: true })
+  const malformed = (re: RegExp) => (e: unknown) => e instanceof OfferRefused && /offer_malformed/.test(e.message) && re.test(e.message) && e.code === 4
+  assert.equal(fees({}).deposit, 2000)
+  assert.equal(fees({ session_fee_msat: 0, abandon_fee_msat: 0 }).deposit, 2000)
+  assert.equal(fees({ session_fee_msat: 1000, abandon_fee_msat: 1000 }).deposit, 2000)
+  assert.equal(fees({ session_fee_msat: 1000, abandon_fee_msat: 1500 }).deposit, 2000)
+  assert.equal(fees({ abandon_fee_msat: 1500 }).deposit, 2000)
+  assert.throws(() => fees({ session_fee_msat: 1000, abandon_fee_msat: 999 }), malformed(/abandon_fee_msat 999 is below session_fee_msat 1000/))
+  assert.throws(() => fees({ session_fee_msat: 1000 }), malformed(/abandon_fee_msat 0 is below session_fee_msat 1000/))
+  assert.throws(() => fees({ session_fee_msat: 1000, abandon_fee_msat: 0 }), malformed(/below/))
+  // Not only a node's offer: the rule holds whoever signs it.
+  assert.throws(() => checkOffer({ ...base(['2']), session_fee_msat: 5, abandon_fee_msat: 4 }, policy), malformed(/below/))
+  for (const bad of [-1, 1.5, '1000', null]) {
+    assert.throws(() => fees({ session_fee_msat: bad, abandon_fee_msat: 2000 }), malformed(/session_fee_msat/), String(bad))
+    assert.throws(() => fees({ abandon_fee_msat: bad }), malformed(/abandon_fee_msat/), String(bad))
+  }
   console.log('route and trusted-host checks ok')
 }

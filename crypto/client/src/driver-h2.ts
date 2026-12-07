@@ -313,6 +313,40 @@ export class H2Conn {
     return this.sendRecord(f, [[0, 9], [f.length, f.length + 1]], name)
   }
 
+  /**
+   * The `bad-tag-ctl` attack: on a connection that carried no request, the
+   * first SETTINGS ACK (which the sidecar exempts from the risky control
+   * records) goes out with one bit of its GCM tag flipped (π_WIN proves the
+   * ciphertext, not the tag). The provider rejects it (bad_record_mac) and
+   * closes at once: the `closed` frame must say `after_client_frames`, so the
+   * close is not the provider ending an open, idle connection (§12.10 row 5).
+   */
+  private async badTagCtl(): Promise<any> {
+    const { s } = this
+    this.settingsAckSent = true
+    this.unackedSettings = 0
+    this.tx = this.tx.then(() => {
+      s.tamperNext = (r: Uint8Array) => {
+        const t = r.slice()
+        t[t.length - 1] ^= 0x01
+        return t
+      }
+    })
+    await this.sendCtl('settings_ack', new Uint8Array(0))
+    const t0 = Date.now()
+    // The provider's alert breaks our TLS stack too: wait for the node's last frame regardless.
+    while (s.closedReason === undefined && !s.peerError && Date.now() - t0 < 60000) await sleep(20)
+    const ended = s.closedReason !== undefined || !!s.peerError
+    return {
+      adv: 'bad-tag-ctl',
+      withheld: ended,
+      reason: ended ? 'the connection ended' : 'the connection did not end',
+      closed: { reason: s.closedReason ?? null, after_client_frames: s.closedAfterClientFrames === true },
+      peer_error: s.peerError ? String(s.peerError.reason ?? '') : undefined,
+      ms: Date.now() - t0,
+    }
+  }
+
   /** The `rst-before-final` attack: never release the request's last record. */
   private releaseCap: number | undefined
 
@@ -433,6 +467,8 @@ export class H2Conn {
     const adv = ctx.adv && ctx.adv.at === n ? ctx.adv.mode : undefined
     if (adv) this.advActive = true
     if (adv === 'no-proof') this.withholdProofs = true
+    // No request at all: the attack is on the unused connection.
+    if (adv === 'bad-tag-ctl') return await this.badTagCtl()
     const stream = requestStream(n)
     // A GOAWAY that already leaves the stream out (RFC 9113 §6.8): the
     // request is not sent here. It was not processed and may run on a new
@@ -1163,7 +1199,7 @@ export async function runHttp2(s: any, conn: H2Conn, from: number): Promise<{ re
     try {
       const r = await conn.request(n)
       if (r.adv) {
-        adv = { mode: ctx.adv!.mode, http: '2', at: n, refused: r.withheld === true, reason: r.withheld ? 'the records were held' : 'not refused', detail: r }
+        adv = { mode: ctx.adv!.mode, http: '2', at: n, refused: r.withheld === true, reason: r.reason ?? (r.withheld ? 'the records were held' : 'not refused'), detail: r }
         break
       }
       results.push(r)

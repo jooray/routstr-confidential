@@ -351,6 +351,11 @@ class H2Client:
         self.conn_credit = 65535
         self.credit: dict[int, int] = {}
         self.settings_acked = False
+        # The clients hold the connection's first SETTINGS ACK until their
+        # first request (PROTOCOL-V3.md §5.4.1); with ``hold_settings_ack``
+        # this client does the same (H5 idles such a connection).
+        self.hold_settings_ack = False
+        self.acks_owed = 0
         self.goaway: tuple[int, bytes] | None = None
         self.closed = False
         self.window_updates = 0
@@ -409,7 +414,10 @@ class H2Client:
                     self.credit[s] += delta
             if S_MAX_FRAME_SIZE in params:
                 self.peer_max_frame = params[S_MAX_FRAME_SIZE]
-            self.tr.send(frame(SETTINGS, ACK, 0))
+            if self.hold_settings_ack:
+                self.acks_owed += 1
+            else:
+                self.tr.send(frame(SETTINGS, ACK, 0))
         elif t == PING:
             if not flags & ACK:
                 self.pings += 1
@@ -486,6 +494,9 @@ class H2Client:
         """One request as §5.3 writes it: HEADERS, then DATA under the peer's flow control."""
         if self.closed:
             raise TransportClosed("the connection is closed")
+        if self.acks_owed:
+            self.tr.send(frame(SETTINGS, ACK, 0) * self.acks_owed)
+            self.acks_owed, self.hold_settings_ack = 0, False
         stream, self.next_stream = self.next_stream, self.next_stream + 2
         r = self.streams[stream] = StreamResp(stream)
         self.credit[stream] = self.peer_initial_window
@@ -713,7 +724,7 @@ class MockH2:
                  dynamic_responses: bool = False, forget_after_idle: bool = False, stall: bool = False,
                  reflect_header: bool = False, dead: bool = False, window: int = 65535,
                  ping_every: float | None = None, ping_burst: tuple[float, int] | None = None,
-                 preface_wait: float | None = None) -> None:
+                 preface_wait: float | None = None, settings_timeout: float | None = None) -> None:
         self.key, self.app = key, app
         self.close_on_ku, self.table_size, self.dynamic_responses = close_on_ku, table_size, dynamic_responses
         self.forget_after_idle, self.stall, self.reflect_header, self.dead = forget_after_idle, stall, reflect_header, dead
@@ -725,6 +736,12 @@ class MockH2:
         # The provider closes a connection whose HTTP/2 preface has not come
         # ``preface_wait`` s after its handshake (H11).
         self.preface_wait = preface_wait
+        # The provider closes a connection whose client has not acknowledged
+        # its SETTINGS ``settings_timeout`` s after it sent them (RFC 9113
+        # §6.5.3; H5).
+        self.settings_timeout = settings_timeout
+        self.settings_sent_at: float | None = None
+        self.settings_ack_seen = False
         self.clock = 0.0
         self.last_send = 0.0
         self.inbuf = b""
@@ -756,6 +773,9 @@ class MockH2:
 
     def recv(self, timeout: float) -> bytes:
         if not self.preface and self.preface_wait is not None and self.clock >= self.preface_wait:
+            self.closed = True
+        if (self.settings_timeout is not None and self.settings_sent_at is not None and not self.settings_ack_seen
+                and self.clock - self.settings_sent_at >= self.settings_timeout):
             self.closed = True
         if self.preface and not self.closed and not self.dead:
             while self.next_ping is not None and self.clock >= self.next_ping:
@@ -795,7 +815,10 @@ class MockH2:
                     params += struct.pack(">HI", S_HEADER_TABLE_SIZE, self.table_size)
                 self.out += frame(SETTINGS, 0, 0, params)
                 self.sent_settings = True
+                self.settings_sent_at = self.clock
             self.out += frame(SETTINGS, ACK, 0)
+        elif t == SETTINGS:
+            self.settings_ack_seen = True
         elif t == PING and not flags & ACK:
             self.out += frame(PING, ACK, 0, payload)
         elif t == RST_STREAM:

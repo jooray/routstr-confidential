@@ -168,8 +168,9 @@ async fn tls_padding_cannot_move_the_frame_boundary() {
     let witness = Witness::Secret(v2_secrets().c_ap_1);
     // (b) A record of the honest length whose inner plaintext is a shorter
     // DATA frame, a hidden HEADERS frame, the type byte and zero padding.
-    // Its length field cannot equal inner_len - 10, and its last byte is not
-    // the content type.
+    // Its length field may equal inner_len - 10 (the header window then
+    // matches, as below); what refuses it is its last byte, a padding zero
+    // rather than the content type.
     for pad in [1usize, 16, 40] {
         let mut recs = honest_records();
         let full = recs[1].0.len();

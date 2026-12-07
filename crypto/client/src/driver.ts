@@ -66,7 +66,10 @@
 //         record of random bytes as the first body record, the rest of the body not sent), ctl-between
 //         (framing "2": after a settled request, an unsolicited SETTINGS ACK, then the next request at
 //         once). The provider rejects the record (a fatal alert, a GOAWAY with an error code) and
-//         closes; nothing of it is provable, so the request ends as an abandoned one
+//         closes; nothing of it is provable, so the request ends as an abandoned one;
+//         bad-tag-ctl (framing "2", no request: the connection's first SETTINGS ACK goes out with one
+//         bit of its GCM tag flipped, then nothing until the connection ends; the provider's close
+//         must come with `after_client_frames`, so the node charges the deposit, never row 5)
 //       forged refusals (framing "2", `disclose_reset` for a request the provider answered):
 //         refusal-fake (a RST_STREAM(REFUSED_STREAM) it never sent: π_WIN fails), refusal-after-head
 //         (its true bytes up to the response head, then a reset), refusal-probe (a reset of the probe
@@ -230,6 +233,8 @@ const ADV_MODES: Record<string, Framing[]> = {
   'bad-tag': ['2'], 'bad-record': ['1.1'],
   // An unsolicited SETTINGS ACK written between two requests, the next request's HEADERS right behind it.
   'ctl-between': ['2'],
+  // On a connection with no request, the first SETTINGS ACK with a wrong GCM tag: the provider's close is not row 5.
+  'bad-tag-ctl': ['2'],
   // A refusal (`disclose_reset`) claimed for a request the provider answered:
   'refusal-fake': ['2'], 'refusal-after-head': ['2'], 'refusal-probe': ['2'], 'refusal-later': ['2'],
   'extra-record': ['1.1'],
@@ -548,6 +553,8 @@ class Session {
   closedReason: string | undefined
   /** The node's `closed` said the connection was closed for a newer setup while unused (`evicted`, `unused: true`). */
   closedUnused = false
+  /** The `closed` frame said the provider's close may be the client's doing (`after_client_frames`, §12.10 row 5). */
+  closedAfterClientFrames = false
   /** A `request` was sent and is neither refused nor settled. */
   requestOpen = false
   /** That request, as far as the node answered it (for its signed outcome, §12.10). */
@@ -722,6 +729,7 @@ class Session {
     if (m.type === 'closed') {
       this.closedReason = String(m.reason ?? '')
       this.closedUnused = m.unused === true
+      this.closedAfterClientFrames = m.after_client_frames === true
       console.log(`[client ${this.label}] closed: reason=${shown(m.reason)}${m.unused === true ? ' unused=true (closed for a newer setup while unused)' : ''}`)
     }
     this.onRequestOutcome(m)
@@ -1458,7 +1466,7 @@ async function main() {
       )
     })
     results.push(...out.results)
-    lastClosed = s.closedReason === undefined ? undefined : { reason: s.closedReason, unused: s.closedUnused || undefined, idle_ms: out.lingered }
+    lastClosed = s.closedReason === undefined ? undefined : { reason: s.closedReason, unused: s.closedUnused || undefined, after_client_frames: s.closedAfterClientFrames || undefined, idle_ms: out.lingered }
     conns.push({
       sid: s.sid, http: framing, armed: out.armed, requests: out.results.length, phases: s.phases(out.tClaim),
       setup_bytes: s.setupBytes, total_bytes: s.allBytes(), deposit: s.deposit, request_outcome: s.requestOutcome, closed: lastClosed,

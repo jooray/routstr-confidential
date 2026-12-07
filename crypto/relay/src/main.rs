@@ -2052,8 +2052,10 @@ async fn session_inner(socket: WebSocket, app: Arc<AppState>) -> Result<()> {
                 if let Some(reason) = h.closing.take() {
                     let mut closed = serde_json::json!({"type":"closed","reason":reason});
                     if reason == "upstream_closed" && h.client_frames_before_request() {
-                        // The client wrote records before any request (control
-                        // frames): the close may be its own doing (§12.10 row 5).
+                        // No request yet, and the close may be the client's
+                        // doing (a risky control record, a close right after
+                        // a client record, the provider's SETTINGS never
+                        // acknowledged): not §12.10 row 5.
                         closed["after_client_frames"] = true.into();
                     }
                     let _ = to_client.send(Message::Text(closed.to_string().into()));
