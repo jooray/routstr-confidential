@@ -29,7 +29,9 @@ summary{cursor:pointer;font-weight:700}details p{margin:10px 0 0}
 ul.plain{padding-left:20px}ul.plain li{margin:4px 0}
 .post-date{color:var(--mut);font-variant-numeric:tabular-nums;margin-right:8px}
 .note{color:var(--mut);font-size:.95rem}
-.vid{display:block;padding:18px;border:1px dashed var(--acc);border-radius:10px;text-decoration:none}
+.vframe{position:relative;aspect-ratio:16/9;border-radius:10px;overflow:hidden;background:#000}
+.vframe iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+.vlink{font-size:.9em;margin-top:8px}
 .donate input[type=radio]{position:absolute;opacity:0;pointer-events:none}
 .donate-tabs{display:flex;gap:6px;margin-bottom:10px}
 .donate-tabs label{padding:5px 14px;border:1px solid var(--line);border-radius:6px;cursor:pointer}

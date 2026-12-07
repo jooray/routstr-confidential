@@ -65,8 +65,8 @@ T["en"] = dict(
     prs_h="In Routstr upstream",
     prs_p="The code is proposed to Routstr as three pull requests, not yet merged:",
     vid_h="Video",
-    vid_p="A short illustrated video explains the protocol as a magic show. It is embedded in the blog post, so it plays there:",
-    vid_a="Watch “Seven magic tricks inside one AI request”",
+    vid_p="A short illustrated video explains the protocol as a magic show.",
+    vid_a="Also in the blog post “Seven magic tricks inside one AI request”",
     posts_h="Blog posts", posts_note="",
     nostr_h="News on Nostr",
     nostr_p="The project posts on Nostr, an open network no company owns. Your browser loads the latest posts straight from relays; this page has no server of its own and sets no cookies.",
@@ -102,8 +102,8 @@ T["sk"] = dict(
     prs_h="V upstream Routstr",
     prs_p="Kód je navrhnutý do Routstr ako tri pull requesty, zatiaľ nezlúčené:",
     vid_h="Video",
-    vid_p="Krátke ilustrované video vysvetľuje protokol ako kúzelnícke vystúpenie. Je vložené v blogovom článku, takže sa prehráva tam:",
-    vid_a="Pozrieť „Sedem kúzelníckych trikov v jednej AI požiadavke“",
+    vid_p="Krátke ilustrované video vysvetľuje protokol ako kúzelnícke vystúpenie.",
+    vid_a="Aj v blogovom článku „Sedem kúzelníckych trikov v jednej AI požiadavke“",
     posts_h="Blogové články", posts_note="",
     nostr_h="Novinky na Nostre",
     nostr_p="Projekt píše na Nostr, otvorenú sieť, ktorú nevlastní žiadna firma. Prehliadač načíta najnovšie príspevky priamo z relayov; táto stránka nemá vlastný server a nenastavuje cookies.",
@@ -139,9 +139,9 @@ T["cs"] = dict(
     prs_h="V upstream Routstr",
     prs_p="Kód je navržen do Routstr jako tři pull requesty, zatím nesloučené:",
     vid_h="Video",
-    vid_p="Krátké ilustrované video vysvětluje protokol jako kouzelnické vystoupení. Je vložené v blogovém článku (slovensky nebo anglicky), takže se přehrává tam:",
-    vid_a="Zobrazit „Seven magic tricks inside one AI request“",
-    posts_h="Blogové články", posts_note="Články jsou anglicky.",
+    vid_p="Krátké ilustrované video vysvětluje protokol jako kouzelnické vystoupení (ve slovenštině).",
+    vid_a="Také v blogovém článku „Seven magic tricks inside one AI request“",
+    posts_h="Blogové články", posts_note="Slovenské články jsou první, ostatní jsou anglicky.",
     nostr_h="Novinky na Nostru",
     nostr_p="Projekt píše na Nostr, otevřenou síť, kterou nevlastní žádná firma. Prohlížeč načte nejnovější příspěvky přímo z relayů; tato stránka nemá vlastní server a nenastavuje cookies.",
     nostr_prof="Profil na njump.me", zaps="Zapy",
@@ -176,8 +176,8 @@ T["de"] = dict(
     prs_h="Im Routstr-Upstream",
     prs_p="Der Code ist Routstr als drei Pull Requests vorgeschlagen, noch nicht gemergt:",
     vid_h="Video",
-    vid_p="Ein kurzes illustriertes Video erklärt das Protokoll als Zaubershow. Es ist im Blogbeitrag eingebettet und wird dort abgespielt:",
-    vid_a="„Seven magic tricks inside one AI request“ ansehen",
+    vid_p="Ein kurzes illustriertes Video erklärt das Protokoll als Zaubershow (auf Englisch).",
+    vid_a="Auch im Blogbeitrag „Seven magic tricks inside one AI request“",
     posts_h="Blogbeiträge", posts_note="Die Beiträge sind auf Englisch.",
     nostr_h="Neuigkeiten auf Nostr",
     nostr_p="Das Projekt schreibt auf Nostr, einem offenen Netz, das keiner Firma gehört. Ihr Browser lädt die neuesten Beiträge direkt von Relays; diese Seite hat keinen eigenen Server und setzt keine Cookies.",
@@ -213,8 +213,8 @@ T["es"] = dict(
     prs_h="En el upstream de Routstr",
     prs_p="El código está propuesto a Routstr como tres pull requests, aún sin fusionar:",
     vid_h="Vídeo",
-    vid_p="Un vídeo ilustrado breve explica el protocolo como un espectáculo de magia. Está incrustado en la entrada del blog, así que se reproduce allí:",
-    vid_a="Ver «Seven magic tricks inside one AI request»",
+    vid_p="Un vídeo ilustrado breve explica el protocolo como un espectáculo de magia (en inglés).",
+    vid_a="También en la entrada «Seven magic tricks inside one AI request»",
     posts_h="Entradas del blog", posts_note="Las entradas están en inglés.",
     nostr_h="Novedades en Nostr",
     nostr_p="El proyecto publica en Nostr, una red abierta que no es de ninguna empresa. Tu navegador carga las últimas publicaciones directamente de los relays; esta página no tiene servidor propio y no usa cookies.",
@@ -260,7 +260,9 @@ summary{cursor:pointer;font-weight:700}details p{margin:10px 0 0}
 ul.plain{padding-left:20px}ul.plain li{margin:4px 0}
 .post-date{color:var(--mut);font-variant-numeric:tabular-nums;margin-right:8px}
 .note{color:var(--mut);font-size:.95rem}
-.vid{display:block;padding:18px;border:1px dashed var(--acc);border-radius:10px;text-decoration:none}
+.vframe{position:relative;aspect-ratio:16/9;border-radius:10px;overflow:hidden;background:#000}
+.vframe iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+.vlink{font-size:.9em;margin-top:8px}
 .donate input[type=radio]{position:absolute;opacity:0;pointer-events:none}
 .donate-tabs{display:flex;gap:6px;margin-bottom:10px}
 .donate-tabs label{padding:5px 14px;border:1px solid var(--line);border-radius:6px;cursor:pointer}
@@ -285,9 +287,10 @@ def page(code):
         f'<li><a href="{"./" if c == "en" and code == "en" else (base if c == "en" else (f"{c}/" if code == "en" else f"../{c}/"))}"'
         f' hreflang="{c}" lang="{c}" title="{n}"{" aria-current=\"page\"" if c == code else ""}>{c}</a></li>' for c, n in LANGS)
     alts = "".join(f'<link rel="alternate" hreflang="{c}" href="{SITE if c == "en" else f"{SITE}{c}/"}">\n' for c, _ in LANGS)
-    posts = POSTS_SK + POSTS_EN if code == "sk" else POSTS_EN
+    posts = POSTS_SK + POSTS_EN if code in ("sk", "cs") else POSTS_EN
     plist = "".join(f'<li><span class="post-date">{d}</span><a href="{u}" hreflang="{"sk" if (d, n, u) in POSTS_SK else "en"}">{e(n)}</a></li>' for d, n, u in posts)
-    vid_url = POSTS_SK[0][2] if code == "sk" else POSTS_EN[1][2]
+    vid_url = POSTS_SK[0][2] if code in ("sk", "cs") else POSTS_EN[1][2]
+    vid_id = "1235021230" if code in ("sk", "cs") else "1235021232"
     cards = "".join(f"<li><h3>{e(h)}</h3><p>{e(p)}</p></li>" for h, p in t["how"])
     faq = "".join(f"<details><summary>{e(q)}</summary><p>{e(a)}</p></details>" for q, a in t["faq"])
     sec = "".join(f"<p>{fmt(p)}</p>" for p in t["sec"])
@@ -341,16 +344,15 @@ def page(code):
 <p class="sub">{e(t["sub"])}</p>
 <div class="btns"><a class="btn p" href="{REPO}">{t["b_repo"]}</a><a class="btn" href="{PWA}">{t["b_pwa"]}</a><a class="btn" href="{PWA_TEST}">{t["b_test"]}</a></div>
 </section>
+<section id="video"><h2>{t["vid_h"]}</h2><p>{t["vid_p"]}</p>
+<div class="vframe"><iframe src="https://player.vimeo.com/video/{vid_id}?dnt=1" title="{e(t["vid_h"])}: Routstr Confidential" allow="fullscreen; picture-in-picture" allowfullscreen loading="lazy"></iframe></div>
+<p class="vlink"><a href="{vid_url}">{t["vid_a"]}</a></p></section>
 <section><h2>{t["what_h"]}</h2>{what}</section>
 <section><h2>{t["how_h"]}</h2><ul class="cards">{cards}</ul></section>
 <section><h2>{t["sec_h"]}</h2>{sec}</section>
 <section><h2>{t["faq_h"]}</h2>{faq}</section>
 <section><h2>{t["try_h"]}</h2><p>{fmt(t["try_p"])}</p>
 <h3>{t["prs_h"]}</h3><p>{t["prs_p"]}</p><ul class="plain">{prs}</ul></section>
-<section id="video"><h2>{t["vid_h"]}</h2><p>{t["vid_p"]}</p>
-<!-- VIDEO PLACEHOLDER: the Vimeo videos (en 1235021232, sk 1235021230) allow embedding only on juraj.bednar.io,
-     so they show "Sorry" here. Replace this link with an embed once the video is public or hosted elsewhere. -->
-<a class="vid" href="{vid_url}">{t["vid_a"]}</a></section>
 <section id="posts"><h2>{t["posts_h"]}</h2>{f'<p class="note">{t["posts_note"]}</p>' if t["posts_note"] else ""}<ul class="plain">{plist}</ul></section>
 <section id="nostr" aria-labelledby="nostr-h"><h2 id="nostr-h">{t["nostr_h"]}</h2><p>{t["nostr_p"]}</p>
 <div class="nostr-feed" data-nostr-live data-nprofile="{NPROFILE}" data-limit="4" data-lang="{code}" data-layout="list" data-relays="wss://nostr.cypherpunk.today,wss://relay.primal.net"></div>
