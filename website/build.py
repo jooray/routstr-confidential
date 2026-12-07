@@ -24,7 +24,7 @@ PRS = [("Routstr/routstr-core#855", "https://github.com/Routstr/routstr-core/pul
 LANGS = [("en", "English"), ("sk", "Slovenčina"), ("cs", "Čeština"), ("de", "Deutsch"), ("es", "Español")]
 # The shared checkout at hackyourself.io has no "routstr-confidential" app yet (HTTP 404 on 2026-12-07).
 # Set True once it is registered in support-widget/server/config/apps.json and deployed.
-SUPPORT_LIVE = False
+SUPPORT_LIVE = True
 CHECKOUT = "https://hackyourself.io/support/s/routstr-confidential"
 
 B = "https://juraj.bednar.io"
