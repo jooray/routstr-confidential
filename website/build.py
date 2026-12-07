@@ -362,7 +362,7 @@ def page(code):
 <p>{t["author"]} <a href="{REPO}">GitHub</a> · <a href="{ROUTSTR}">{t["routstr"]}</a> · <a href="https://juraj.bednar.io/showcase/">{t["more_h"]}</a>{' · <a href="' + CHECKOUT + '?ref=web&amp;lang=' + CHECKOUT_LANG[code] + '">' + t["sup_h"] + '</a>' if SUPPORT_LIVE else ''}</p>
 <ul aria-label="{t["lang_label"]}">{"".join(f'<li><a href="{"./" if c == "en" and code == "en" else (base if c == "en" else (f"{c}/" if code == "en" else f"../{c}/"))}" hreflang="{c}" lang="{c}"{" aria-current=\"page\"" if c == code else ""}>{n}</a></li>' for c, n in LANGS)}</ul>
 </div></footer>
-<script src="{base}nostr-live.js?v=1.0.1" defer></script>
+<script src="{base}nostr-live.js?v=1.1.0" defer></script>
 </body>
 </html>
 """
