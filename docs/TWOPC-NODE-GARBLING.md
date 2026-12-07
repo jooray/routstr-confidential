@@ -193,7 +193,11 @@ accepts iff `π(Y_N ⊕ Y_C ⊕ K_tot) = 0`.
   of stage A1). Under these assumptions the bound per connection is
   `5·2^-63 + (6·(n_0 + n_1 + n_2) + 12·(n_3 + n_4))·2^-128 + ε_QS ≤ 2^-60.6` for a connection whose server
   share N did not choose (ε_QS: the product check's error; 12 = 6 preimages times 2 flights; the second
-  term is about 2^-106). **Argued**, new since `split-public-2`, no
+  term is about 2^-106). The inequality holds exactly when ε_QS ≤ 10 257 557 129 002 381 820·2^-128
+  (about 2^-64.85), checked in `formal/Routstr/KeySchedule.lean` (`bound_exact`), with the stage counts
+  n_0..n_4 = 87 674, 109 022, 65 680, 87 351, 129 295 (479 022 in all; `split_circuit_matches_reference`).
+  ε_QS itself is not computed here (a batched product check over GF(2^128) for fewer than 2^20 products
+  is expected to have an error of the order of n/2^128, about 2^-108, far inside that margin). **Argued**, new since `split-public-2`, no
   review. Tests: `adder_switch_attack_caught`, `gl_precedes_seed`, `in_com_precedes_seed`,
   `delta_out_of_range_rejected`; for the flights C accepts, the TLS-17, TLS-18 and TLS-20 tests of the three
   client stacks.

@@ -303,8 +303,9 @@ and all values revealed together, and it is **not written yet**.
    equal outputs: in B1 `c_ap_0 = f(OS_MS, pad(d_c0))` and `s_ap_0 = f(OS_MS, pad(d_s0))`, so
    `d_c0 = d_s0` would hand C (who holds `s_ap_0`) `c_ap_0`, hence `K_0, IV_0`, and break P1; in A2
    `c_hs`, `s_hs` and the derived secret come from `OS_HS`, and a collision of the `"derived"` digest with
-   `d_c` or `d_s` would make the derived secret one a party holds, and with it MS. So the requirement is
-   that the inner digests of one key are pairwise distinct: for the exact HKDF message blocks of the
+   `d_c` or `d_s` would make the derived secret one a party holds, and with it MS; in B2 `K_0`, `IV_0` and
+   `c_ap_1` come from `OS_c0`, and `d_upd = d_key` would hand C (who holds `c_ap_1`) the key `K_0`. So the
+   requirement is that the inner digests of one key are pairwise distinct: for the exact HKDF message blocks of the
    schedule, `f(IS_k, m) ≠ f(IS_k, m')` for `m ≠ m'`. **Justification:** the messages of one key differ in
    their fixed HKDF labels (`c hs traffic`, `s hs traffic`, `derived`; `c ap traffic`, `s ap traffic`),
    which sit at fixed positions of the message block, so `m ≠ m'` always; `IS_k` is known to both

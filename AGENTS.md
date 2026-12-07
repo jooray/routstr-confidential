@@ -24,6 +24,7 @@ Each has `origin` = Routstr upstream and `fork` = `jooray/<repo>`.
 | `routstrd/` | **`confidential-upstream`** on `fork` (v3: the open PR #155; local branch `confidential-v3`, pushed as `confidential-upstream`); `confidential-v2` (v2 archive) | client daemon (TypeScript/Bun) |
 | `crypto/` | this repo, branch **`main`** (v3, the default branch; `v2` is the v2 archive, the same as the old `twopc-v2`, which stays as it was; `v1-poc` is v1) | the protocol implementation: `cu-crypto` (TLS 1.3 key schedule, GCM, RFC 8448/NIST vectors), `twopc` (the two-party key schedule `split-public-3` + `cu-2pc` binary; the local branch `split-public-2` is the first form of its predecessor), `zkbench` (mpz2 VOLE-ZK statements π_NK, π_WIN, π_C3S; `cu-prover` binary), `relay/` (**cu-sidecar**, the node's Rust side), `client/` (reference TS client `driver.ts`), `tools/` (gates, the provider profile check, `shape-proxy.py`), `runs/` (evidence) |
 | `paper/` | — | the paper (`paper.md` → `build.sh` → `paper.pdf`) |
+| `formal/` | this repo | Lean 4 formalization of protocol v3 (Lean core only; `lake build`; modules and assumptions in `formal/README.md`, its place among the claims in `docs/SECURITY-CLAIMS.md` "Formal model") |
 | `docs/` | — | engineering docs and research (below) |
 | `PROTOCOL-V3.md` | — | the v3 specification; `PROTOCOL-V3-DRAFT.md` has the reasoning |
 
@@ -147,7 +148,7 @@ or `"1.1"` (one request). An application never sees the framing.
    it, settles, and returns a signed receipt bound to sid, n and the
    attestation. The proofs compare inside the circuit (the node learns one
    bit), and the client checks every proof parameter against its own records
-   (`params.ts`, `checkPiWinParams`). The usage-tail grammar skips late
+   (`params.ts`; π_WIN's `checkPiWinParams` is in the reference client's `h2.ts`). The usage-tail grammar skips late
    frames of the probe stream 1; an error head is disclosed from byte 0 of
    its record, after only stream-0, own-stream WINDOW_UPDATE and probe-stream
    frames (`errorHeadPrefixProblem` in both clients).
@@ -218,7 +219,7 @@ operators and users.
 | two-party key schedule (`split-public-3`), `cu-2pc` | `crypto/twopc` (`gc.rs`: `HashG`, `RowHash`; `lib.rs`: ρ, δ, `in_com`; `BENCH.md` has the measurements; vectors in `crypto/conformance/twopc-hash-vectors.json`); `docs/TWOPC-NODE-GARBLING.md` |
 | chat suffix (offer `chat` block: render + policy) | sidecar `ChatSuffix` in `main.rs`; SDK and web `suffix.ts` (`validateChatSuffix`, `canonicalSuffix`); reference client `offer.ts` (`chatBlockProblem`); shared vectors `chat-suffix-vectors.json` (SDK `tests/unit/fixtures`, web `test/fixtures`) |
 | ZK statements / circuits (`pi_nk`, `pi_win`, `pi_c3s`; one-bit equality `eq_bytes`), the proof channel | `crypto/zkbench/src/statements.rs`, `gadgets.rs`, `channel.rs`, `bin/cu-prover.rs` (`--channel`, `--job-stdin`); tests in `zkbench/tests` |
-| reference client | `crypto/client/src/driver.ts` (connection, offer checks, flags), `driver-h2.ts` + `h2.ts` (framing "2"), `driver-h11.ts` + `http1.ts` (framing "1.1"), `ctx.ts`, `offer.ts` (suffix, images block, receipt bound), `params.ts` (proof parameter checks); offline checks `src/{h2-selfcheck,h2-conn-test,fork-selfcheck}.ts`, `test/{tls-fork-records-check,offer-check}.ts` |
+| reference client | `crypto/client/src/driver.ts` (connection, offer checks, flags), `driver-h2.ts` + `h2.ts` (framing "2"), `driver-h11.ts` + `http1.ts` (framing "1.1"), `ctx.ts`, `offer.ts` (suffix, images block, receipt bound), `params.ts` (proof parameter checks; `checkPiWinParams` in `h2.ts`); offline checks `src/{h2-selfcheck,h2-conn-test,fork-selfcheck}.ts`, `test/{tls-fork-records-check,offer-check}.ts` |
 | node offer (v3 fields, `pin_offer`, `check_request_offer`), model→provider candidate, billing glue (deposit, session fee once per connection; images: `images_offer_block`, `reserve_image`, `settle_flat`) | `routstr-core/routstr/confidential.py` |
 | node relay + interception (one path for both framings: setup and deposit, each `request` reserved and settled, the deposit outcome) | `routstr-core/routstr/confidential_ws.py` (`_run_h2_session`) |
 | node hooks | `core/main.py` (routes), `core/settings.py` (`CONFIDENTIAL_SIDECAR_URL`, `CONFIDENTIAL_SIDECAR_TOKEN`, `CONFIDENTIAL_CONNECTION_DEPOSIT_MSAT`, `CONFIDENTIAL_IDLE_TIMEOUT_S`), `payment/models.py` (`confidential_upstream` field) |
@@ -343,6 +344,10 @@ block (`routstrd/docs/confidential-upstream.md`). Run it with Bun and send
 - `crypto/tools/adversarial-images.sh`, `stall-repro.sh` (repeated
   connections, fails below a success rate): ported to the v3 driver.
 - `crypto/tools/regression-modality.py`: image/data-URI rejection per model (only relevant if you restrict models with the sidecar offer's `model_allowlist`; the shipped offer leaves it empty, since the node reserves a full-context prompt). Vision models are served and FAIL it by design: chat with image input works (`driver.ts --attach`, the PWA's Image button).
+- `formal/`: `cd formal && lake build` (every theorem; no `sorry`, no axiom beyond Lean's three) and
+  `lake env lean test/MoneyVectors.lean`, `test/DisclosureVectors.lean` (the models against the shared
+  vectors). After a change to a rule the models cover (record windows, the sidecar's session rules, the
+  disclosures, the money tables, the GOAWAY window, eviction), update the model and keep it building.
 - `crypto/tools/ci-offline.sh` (what `.github/workflows/ci.yml` runs on every push and pull request; no
   provider, no secrets): the Rust unit tests, `provider-profile-check.py --self-test`, the reference client's
   offline checks, the client root store against `gen-client-roots.py`, every copy of a vector of
