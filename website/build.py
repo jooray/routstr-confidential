@@ -105,7 +105,7 @@ T["sk"] = dict(
     vid_p="Krátke ilustrované video vysvetľuje protokol ako kúzelnícke vystúpenie.",
     vid_a="Aj v blogovom článku „Sedem kúzelníckych trikov v jednej AI požiadavke“",
     posts_h="Blogové články", posts_note="",
-    nostr_h="Novinky na Nostre",
+    nostr_h="Novinky na Nostri",
     nostr_p="Projekt píše na Nostr, otvorenú sieť, ktorú nevlastní žiadna firma. Prehliadač načíta najnovšie príspevky priamo z relayov; táto stránka nemá vlastný server a nenastavuje cookies.",
     nostr_prof="Profil na njump.me", zaps="Zapy",
     sup_h="Podporiť projekt", sup_p="Routstr Confidential je zadarmo a open source. Sumu si vyberiete a platíte na ďalšej stránke.",
