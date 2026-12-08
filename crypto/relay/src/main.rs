@@ -3229,7 +3229,15 @@ async fn write_head(
     st.last_write = Some(std::time::Instant::now());
     info!(record_len = len, "credential record + KeyUpdate written to upstream");
     side(st, format!("credential_written len={len} c_commit={commit}"));
-    let _ = to_client.send(Message::Text(serde_json::json!({"type":"head_written"}).to_string().into()));
+    // How long after the provider's first byte the head went out: a
+    // provider's idle or preface timer may run from its handshake, not from
+    // the head, so N counts the connection's first idle time from that byte
+    // (`since_answer_ms`). A client that holds `release_head` back cannot
+    // make the provider's idle close come before N's own (§8.2, §12.10 row 5).
+    let since_answer_ms = st.answered_at.map_or(0, |t| t.elapsed().as_millis() as u64);
+    let _ = to_client.send(Message::Text(
+        serde_json::json!({"type":"head_written","since_answer_ms":since_answer_ms}).to_string().into(),
+    ));
     if st.h2.is_some() {
         // The connection is open; the client's records are held by π_WIN.
         h2_session::head_written(st);

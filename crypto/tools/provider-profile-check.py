@@ -5,7 +5,7 @@ Run against the real provider with a real key (costs a fraction of a cent):
 
     VENICE_API_KEY=... python3 -I crypto/tools/provider-profile-check.py            # A1-A14
     VENICE_API_KEY=... python3 -I crypto/tools/provider-profile-check.py --images   # I1-I10 (paid)
-    VENICE_API_KEY=... python3 -I crypto/tools/provider-profile-check.py --h2       # H1-H8, H10, H11
+    VENICE_API_KEY=... python3 -I crypto/tools/provider-profile-check.py --h2       # H1-H8, H10-H12
     python3 -I crypto/tools/provider-profile-check.py --self-test   # offline, mocked
 
 Any other argument (a mistyped mode, ``--h2`` with ``--images``, an option
@@ -137,6 +137,13 @@ Framing "2" (``--h2``, PROTOCOL-V3.md section 5.6):
       withdrawal of "2" counts a close after the head only for a head written
       that soon after the provider's first byte), stays open and answers a
       request by index
+  H12 the provider does not end an idle connection sooner because its PINGs
+      go unanswered: a connection that acknowledges the provider's SETTINGS
+      but never answers a PING stays open for ``h2.idle_secs`` - 10 s (the
+      node's idle limit) and then answers a request by index. The sidecar
+      cannot read the provider's records, so it cannot tell a withheld PING
+      ACK from an idle connection: a provider that closed on it would let a
+      client end an unused connection as the provider's close (§12.10 row 5)
 """
 
 from __future__ import annotations
@@ -1325,6 +1332,7 @@ H2_NAMES = {
     "H8": "H8 the usage event and [DONE] end the stream as the disclosure parses it",
     "H10": "H10 the provider's SETTINGS and PING stay within the control-record allowance",
     "H11": "H11 the provider waits for the HTTP/2 preface longer than the sidecar may take",
+    "H12": "H12 an idle connection whose PINGs go unanswered stays open as long as the node's idle limit",
 }
 H2_MAX_LIFETIME = int(_H2.get("max_lifetime_s", 3600))
 # The longest the sidecar may take from the provider's first byte to the
@@ -1407,12 +1415,15 @@ def h2_body(filler: int = 0, model: str | None = None, extra: str = "") -> str:
     return "{" + MSG + "," + " " * filler + extra + f'"model":"{model or CHEAP}","max_tokens":4,' + STREAM + "}"
 
 
-def h2_open(reset_probe: bool = True, key_update: bool = True, hold_settings_ack: bool = False) -> h2.H2Client:
+def h2_open(reset_probe: bool = True, key_update: bool = True, hold_settings_ack: bool = False,
+            answer_pings: bool = True) -> h2.H2Client:
     """A connection up to where the first request may go. With
     ``hold_settings_ack`` the client acknowledges the provider's SETTINGS only
-    with its first request, as the three client stacks do."""
+    with its first request, as the three client stacks do; without
+    ``answer_pings`` it never answers a PING (H12)."""
     c = h2.H2Client(TRANSPORT["h2"](), HOST, KEY)
     c.hold_settings_ack = hold_settings_ack
+    c.answer_pings = answer_pings
     c.open(H2_PROBE, reset_probe)
     if key_update:
         c.key_update()
@@ -1541,7 +1552,7 @@ def run_h2() -> int:
 
     guarded(["H1"], p_h1)
     if res.get("H1", ("", ""))[0] == "FAIL":
-        for it in ("H2", "H3", "H4", "H5", "H6", "H7", "H8", "H10", "H11"):
+        for it in ("H2", "H3", "H4", "H5", "H6", "H7", "H8", "H10", "H11", "H12"):
             put(it, "FAIL", "not checked: no HTTP/2 connection (H1)")
         return _h2_verdict(res)
 
@@ -1562,12 +1573,12 @@ def run_h2() -> int:
     probe = state.get("probe")
     ctl = state.get("control")
     if probe is not None and probe.status in H2_UNAUTH:
-        for it in ("H2", "H3", "H5", "H6", "H8", "H10", "H11"):
+        for it in ("H2", "H3", "H5", "H6", "H8", "H10", "H11", "H12"):
             put(it, "FAIL", f"the key is refused: probe GET {H2_PROBE} with the literal credential -> {probe.status}")
     elif ctl is not None and 400 <= ctl.status < 500 and ctl.status not in H2_UNAUTH:
         # Not the provider's HTTP/2: the plain request itself is refused (the
         # model, the body). Nothing can be concluded from such a run.
-        for it in ("H2", "H3", "H4", "H5", "H6", "H7", "H8", "H10", "H11"):
+        for it in ("H2", "H3", "H4", "H5", "H6", "H7", "H8", "H10", "H11", "H12"):
             put(it, "INCONCLUSIVE", f"the check's own chat request is refused: {ctl.status} {snip(ctl.text, 70)} (name a chat model of this provider with --model)")
         for c in conns:
             c.tr.close()
@@ -1645,6 +1656,21 @@ def run_h2() -> int:
         # idle_timeout_s, at most h2.idle_secs - 10.
         idler_b = threading.Thread(target=lambda: b.idle(max(0.0, H2_IDLE - 10)), daemon=True)
         idler_b.start()
+
+    # Connection C (H12) acknowledges the provider's SETTINGS but never
+    # answers a PING, as a client that withholds its PING ACKs would: the
+    # provider must not end it before the node's idle limit.
+    idler_c = None
+    def p_open_c() -> None:
+        c = h2_open(answer_pings=False)
+        conns.append(c)
+        state["c"], state["c_from"] = c, c.tr.now()
+
+    guarded(["H12"], p_open_c)
+    c_conn = state.get("c")
+    if c_conn is not None:
+        idler_c = threading.Thread(target=lambda: c_conn.idle(max(0.0, H2_IDLE - 10)), daemon=True)
+        idler_c.start()
 
     # ---- H6: one large body on a connection of its own.
     def p_big() -> None:
@@ -1746,6 +1772,29 @@ def run_h2() -> int:
 
     guarded(["H5"], p_idle)
 
+    # ---- H12: the connection that never answered a PING, after the idle time.
+    def p_idle_c() -> None:
+        if c_conn is None or idler_c is None:
+            put("H12", "INCONCLUSIVE", "the connection that withholds its PING ACKs did not open")
+            return
+        idler_c.join()
+        idle_c = c_conn.tr.now() - state["c_from"]
+        if c_conn.closed or c_conn.goaway:
+            put("H12", "FAIL", f"the provider closed a connection idle for {idle_c:.0f} s whose {c_conn.pings} PING(s) went unanswered "
+                f"(a client could make such a close at will){_goaway(c_conn)}")
+            return
+        rc = h2_request(c_conn, PATH, h2_body(), f"chat by index after {idle_c:.0f} s idle, {c_conn.pings} PING unanswered")
+        if not (rc.status == 200 and h2_stream_ok(rc, CHEAP)):
+            put("H12", "FAIL", f"after {idle_c:.0f} s idle with {c_conn.pings} PING unanswered, a request -> {rc.status} {snip(rc.text, 60)}")
+            return
+        ev = f"idle {idle_c:.0f} s, {c_conn.pings} PING unanswered, then indexed -> {rc.status}"
+        if H2_IDLE < H2_OFFER_IDLE:
+            put("H12", "INCONCLUSIVE", ev + f"; idled less than the offer's h2.idle_secs {H2_OFFER_IDLE}")
+        else:
+            put("H12", "PASS", ev + ("" if c_conn.pings else " (the provider sent no PING while idle)"))
+
+    guarded(["H12"], p_idle_c)
+
     # ---- H10: the provider's frames that need a client control record, on
     # connection A (its whole life; the rate from its idle time).
     if a is not None and "idle_from" in state:
@@ -1837,9 +1886,9 @@ def _h2_verdict(res: dict) -> int:
             print(f'  keep "http": ["1.1"] in the offer file for {HOST}.')
         elif inc:
             print(f'offer "2": not yet, because the check is incomplete ({why(inc)})')
-            print('  run it again; add "2" only after a run in which H1-H8, H10 and H11 all pass.')
+            print('  run it again; add "2" only after a run in which H1-H8 and H10-H12 all pass.')
         else:
-            print(f'offer "2": yes. {HOST} does what framing "2" needs (H1-H8, H10, H11).')
+            print(f'offer "2": yes. {HOST} does what framing "2" needs (H1-H8, H10-H12).')
             print(f'  "http": ["2", "1.1"] with "h2": {{"probe_path": {json.dumps(H2_PROBE)}, "idle_secs": at most {H2_IDLE:.0f}}}; '
                   f"the sidecar's --max-body at most {H2_BODY_BYTES}.")
     return 1 if fails else (2 if inc else 0)
@@ -2114,9 +2163,9 @@ def self_test() -> int:
     global QUIET, H2_IMAGES, H2_IDLE, H2_BODY_BYTES, H2_PROBE
     QUIET, H2_IMAGES, H2_BODY_BYTES, H2_PROBE = True, True, 300_000, H2_PROBE or "/v1/models"
     H2_IDLE = float(H2_OFFER_IDLE)
-    hs = ["H1", "H2", "H3", "H4", "H5", "H6", "H7", "H8", "H10", "H11"]
+    hs = ["H1", "H2", "H3", "H4", "H5", "H6", "H7", "H8", "H10", "H11", "H12"]
     h2_scenarios = [
-        ("h2: healthy provider passes H1-H8, H10, H11", MockProvider(),
+        ("h2: healthy provider passes H1-H8, H10-H12", MockProvider(),
          lambda v, rc: rc == 0 and all(v.get(k) == "PASS" for k in hs)),
         ("h2: ALPN h2 not selected fails H1, nothing passes", MockProvider(h2_alpn=False),
          lambda v, rc: rc == 1 and v.get("H1") == "FAIL" and not any(x == "PASS" for x in v.values())),
@@ -2145,7 +2194,9 @@ def self_test() -> int:
         ("h2: credential in an error body fails H7", MockProvider(reflect_body=True),
          lambda v, rc: rc == 1 and v.get("H7") == "FAIL"),
         ("h2: a PING every 30 s passes H10", MockProvider(h2={"ping_every": 30.0}),
-         lambda v, rc: rc == 0 and v.get("H10") == "PASS"),
+         lambda v, rc: rc == 0 and v.get("H10") == "PASS" and v.get("H12") == "PASS"),
+        ("h2: a keep-alive that closes on an unanswered PING fails H12", MockProvider(h2={"ping_every": 30.0, "ping_timeout": 20.0}),
+         lambda v, rc: rc == 1 and v.get("H12") == "FAIL" and v.get("H5") == "PASS" and v.get("H10") == "PASS"),
         ("h2: a PING every 5 s exhausts the allowance while idle: fails H10", MockProvider(h2={"ping_every": 5.0}),
          lambda v, rc: rc == 1 and v.get("H10") == "FAIL" and v.get("H5") == "PASS"),
         ("h2: a PING every 9 s exhausts it before h2.max_lifetime_s: fails H10", MockProvider(h2={"ping_every": 9.0}),

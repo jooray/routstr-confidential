@@ -75,12 +75,14 @@ assert.deepEqual(depositProblems(closed, d({ outcome: 'released', reason: 'node_
 assert.deepEqual(depositProblems(closed, d({}), { ...ctx, refused5xx: false }), [])
 // Which refusals mark it: a 5xx of a request that named an API key, not a
 // Cashu token, and not `wallet_busy`.
-assert.equal(refusalMarksNodeFailure({ status: 500, reason: 'reservation failed' }, 'sk-abc'), true)
-assert.equal(refusalMarksNodeFailure({ status: 503, detail: { error: { type: 'wallet_busy' } } }, 'sk-abc'), false)
-assert.equal(refusalMarksNodeFailure({ status: 500 }, 'cashuBo2F0gaJhaUgA'), false)
-assert.equal(refusalMarksNodeFailure({ status: 500 }, undefined), false)
-assert.equal(refusalMarksNodeFailure({ status: 402 }, 'sk-abc'), false)
-assert.equal(refusalMarksNodeFailure({ status: '500' }, 'sk-abc'), false)
+assert.equal(refusalMarksNodeFailure({ status: 500, reason: 'reservation failed', node_fault: true }), true)
+assert.equal(refusalMarksNodeFailure({ status: 503, node_fault: true }), true)
+// The node's word decides: no flag, a flag that is not `true`, or a 4xx marks nothing.
+assert.equal(refusalMarksNodeFailure({ status: 500, reason: 'reservation failed' }), false)
+assert.equal(refusalMarksNodeFailure({ status: 503, node_fault: false, detail: { error: { type: 'wallet_busy' } } }), false)
+assert.equal(refusalMarksNodeFailure({ status: 500, node_fault: 'true' }), false)
+assert.equal(refusalMarksNodeFailure({ status: 402, node_fault: true }), false)
+assert.equal(refusalMarksNodeFailure({ status: '500', node_fault: true }), false)
 
 // What the credential paid: the deposit when charged, nothing when released.
 assert.match(depositProblems(closed, d({ cost_msats: 6999 }), ctx).join(), /cost of 6999 msat, the deposit is 7000/)

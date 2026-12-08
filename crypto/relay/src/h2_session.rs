@@ -1066,6 +1066,14 @@ pub(crate) async fn proof_done(
                 bail!("π_WIN covered records that are no longer queued");
             }
             side(st, format!("pi_win verified for {count} client record(s)"));
+            if st.deferred.is_some() {
+                // A disclosure that overtook this proof goes first
+                // (`run_deferred`, which pumps after it): a refusal or an
+                // error head of the request stops its remaining records, so
+                // pumping now would write them, start the next batch, or
+                // send `body_released` ahead of the provider's answer.
+                return Ok(());
+            }
             pump(shared, to_client, st, log, tcp_tx).await
         }
         ("pi_win", Some(WinInflight::ErrorHead | WinInflight::Refusal)) => settle(app, st, to_client, "pi_win", log.recv_len),
@@ -3082,6 +3090,47 @@ mod tests {
         assert_eq!(m[0]["receipt"]["usage"], serde_json::json!({"refused": "rst_stream", "error_code": 7, "choices": []}));
         assert_eq!(st.h2.as_ref().unwrap().closing, Some("error_settled"));
         assert!(st.h2.as_ref().unwrap().req.is_none());
+    }
+
+    /// A refusal that overtakes the π_WIN of the request's records (the
+    /// client released them all, then the provider's GOAWAY arrived) is
+    /// handled before anything of the request is written: the records stay
+    /// held, no `body_released`, and the refusal settles.
+    #[tokio::test]
+    async fn a_deferred_refusal_goes_before_the_proven_records() {
+        let app = app_state(false);
+        let (sh, _ev) = shared(&app);
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (mut w, mut up) = upstream().await;
+        let mut log = RelayLog::default();
+        let mut st = open_session(300);
+        for c in [&[1u8; 40][..], &[2; 900]] {
+            feed(&mut st, &mut log, c);
+        }
+        send_request(&mut st, 300);
+        on_release(&mut st, 1, 2).unwrap();
+        pump(&sh, &tx, &mut st, &log, &mut w).await.unwrap();
+        assert!(records_proof_in_flight(&st));
+        let g = goaway_frame(1, 0);
+        feed(&mut st, &mut log, &g); // record 2
+        texts(&mut rx);
+        let msg = serde_json::json!({"type":"disclose_reset","n":1,"record":2,"r":hex::encode(&g),"key_updates":0,"epoch_start":0});
+        let msg: ClientMsg = serde_json::from_value(msg).unwrap();
+        handle_control(msg, &app, &sh, &tx, &mut st, &mut log, &mut w).await.unwrap();
+        assert!(st.deferred.is_some());
+        prove(&app, &sh, &tx, &mut st, &log, &mut w, "pi_win").await.unwrap();
+        // The proof's result alone writes nothing while the refusal waits.
+        assert!(st.deferred.is_some());
+        assert!(read_some(&mut up).await.is_empty());
+        run_deferred(&app, &sh, &tx, &mut st, &mut log, &mut w).await.unwrap();
+        let m = texts(&mut rx);
+        assert!(m.iter().all(|x| x["type"] != "body_released"), "{m:?}");
+        assert!(m.iter().any(|x| x["purpose"] == "refusal"), "{m:?}");
+        assert!(read_some(&mut up).await.is_empty(), "a refused request gets nothing written");
+        prove(&app, &sh, &tx, &mut st, &log, &mut w, "pi_win").await.unwrap();
+        let m = texts(&mut rx);
+        assert_eq!(m[0]["receipt"]["usage"]["refused"], "goaway");
+        assert!(read_some(&mut up).await.is_empty());
     }
 
     /// A response head on the stream before the reset: the provider processed

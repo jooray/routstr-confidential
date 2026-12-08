@@ -418,7 +418,13 @@ def onProveWin (R : Rules) (cfg : Cfg) (s : St) : St :=
   | .records c =>
     if s.queue.countP (!·.proven) < c then err s "π_WIN covered records that are no longer queued"
     else if !batchOK c s.queue then err s "π_WIN does not verify (a false statement)"
-    else runDeferred R cfg (pump R cfg { s with queue := markProven c s.queue, win := .none, inflightNoReq := false })
+    else
+      -- `proof_done`: a disclosure that overtook this proof goes first (`run_deferred`, which
+      -- pumps after it), so a refused or answered request gets none of its records written
+      -- and no `body_released` ahead of the provider's answer.
+      if s.deferred.isSome then
+        runDeferred R cfg { s with queue := markProven c s.queue, win := .none, inflightNoReq := false }
+      else pump R cfg { s with queue := markProven c s.queue, win := .none, inflightNoReq := false }
   | .errorHead => settle cfg { s with win := .none } .win
   | .refusal => settle cfg { s with win := .none } .win
 
@@ -1836,7 +1842,9 @@ theorem inv_onProveWin {cfg : Cfg} {s : St} (h : Inv cfg s) : Inv cfg (onProveWi
     split; · exact inv_err _ h
     split; · exact inv_err _ h
     rename_i hb; simp at hb
-    exact inv_runDeferred (inv_pump (inv_markProven h hwin hb))
+    split
+    · exact inv_runDeferred (inv_markProven h hwin hb)
+    · exact inv_pump (inv_markProven h hwin hb)
   · exact inv_settle (by simp) (inv_winNone h (by simp_all [Win.isRecords]))
   · exact inv_settle (by simp) (inv_winNone h (by simp_all [Win.isRecords]))
 
@@ -1989,12 +1997,14 @@ theorem onProveWin_requests {cfg : Cfg} {s : St} : (onProveWin code cfg s).reque
   split
   · rfl
   · split; rfl; split; rfl
-    unfold runDeferred
     split
+    · unfold runDeferred
+      split
+      · rfl
+      · split
+        · rfl
+        · rw [pump_requests, onDisc_requests]
     · rw [pump_requests]
-    · split
-      · rw [pump_requests]
-      · rw [pump_requests, onDisc_requests, pump_requests]
   · exact settle_requests
   · exact settle_requests
 
@@ -2326,6 +2336,21 @@ theorem honest_run :
     (run code cfg0 init honest).wire.length = 7 := by decide
 
 theorem honest_reachable : Reachable cfg0 (run code cfg0 init honest) := ⟨honest, rfl⟩
+
+/-- A refusal that overtakes the π_WIN of the request's records: the client released all three
+records, then disclosed the provider's refusal while their proof was still in flight (it is
+deferred). When the proof's result arrives, the refusal goes first: none of the request's records is
+written (the wire holds only the opening's SETTINGS ACK), no `body_released`, nothing left deferred.
+Before 2026-12-08 `proof_done` pumped first and wrote all three records and `body_released` ahead of
+the refusal. -/
+def deferredRefusal : List Ev :=
+  opening ++ [.request 1 300 20 false true, hdr 1, dat 1 200 false, dat 1 100 true, .release 1 3,
+    .discloseReset 1 true, .proveWin]
+
+theorem deferred_refusal_goes_first :
+    (run code cfg0 init deferredRefusal).wire.length = 1 ∧
+    Out.bodyReleased 1 ∉ (run code cfg0 init deferredRefusal).outs ∧
+    (run code cfg0 init deferredRefusal).deferred.isNone = true := by decide
 
 /-! ## Necessity: drop one rule and the corresponding property fails on a concrete trace -/
 

@@ -356,6 +356,9 @@ class H2Client:
         # this client does the same (H5 idles such a connection).
         self.hold_settings_ack = False
         self.acks_owed = 0
+        # With ``answer_pings`` False the client never answers a PING of the
+        # provider: what a client that withholds its PING ACKs does (H12).
+        self.answer_pings = True
         self.goaway: tuple[int, bytes] | None = None
         self.closed = False
         self.window_updates = 0
@@ -422,7 +425,8 @@ class H2Client:
             if not flags & ACK:
                 self.pings += 1
                 self.ctl_needed.append(self.tr.now())
-                self.tr.send(frame(PING, ACK, 0, payload))
+                if self.answer_pings:
+                    self.tr.send(frame(PING, ACK, 0, payload))
         elif t == WINDOW_UPDATE:
             inc = int.from_bytes(payload[:4], "big") & 0x7FFFFFFF
             self.window_updates += 1
@@ -724,7 +728,8 @@ class MockH2:
                  dynamic_responses: bool = False, forget_after_idle: bool = False, stall: bool = False,
                  reflect_header: bool = False, dead: bool = False, window: int = 65535,
                  ping_every: float | None = None, ping_burst: tuple[float, int] | None = None,
-                 preface_wait: float | None = None, settings_timeout: float | None = None) -> None:
+                 preface_wait: float | None = None, settings_timeout: float | None = None,
+                 ping_timeout: float | None = None) -> None:
         self.key, self.app = key, app
         self.close_on_ku, self.table_size, self.dynamic_responses = close_on_ku, table_size, dynamic_responses
         self.forget_after_idle, self.stall, self.reflect_header, self.dead = forget_after_idle, stall, reflect_header, dead
@@ -742,6 +747,11 @@ class MockH2:
         self.settings_timeout = settings_timeout
         self.settings_sent_at: float | None = None
         self.settings_ack_seen = False
+        # The provider closes a connection whose client has not answered one
+        # of its PINGs ``ping_timeout`` s after it sent it (a keep-alive
+        # check; H12).
+        self.ping_timeout = ping_timeout
+        self.unanswered_ping_at: float | None = None
         self.clock = 0.0
         self.last_send = 0.0
         self.inbuf = b""
@@ -777,9 +787,14 @@ class MockH2:
         if (self.settings_timeout is not None and self.settings_sent_at is not None and not self.settings_ack_seen
                 and self.clock - self.settings_sent_at >= self.settings_timeout):
             self.closed = True
+        if (self.ping_timeout is not None and self.unanswered_ping_at is not None
+                and self.clock - self.unanswered_ping_at >= self.ping_timeout):
+            self.closed = True
         if self.preface and not self.closed and not self.dead:
             while self.next_ping is not None and self.clock >= self.next_ping:
                 self.out += frame(PING, 0, 0, b"\0" * 8)
+                if self.unanswered_ping_at is None:
+                    self.unanswered_ping_at = self.clock
                 self.next_ping += self.ping_every or 0
             if self.ping_burst is not None and self.clock >= self.ping_burst[0]:
                 self.out += frame(PING, 0, 0, b"\1" * 8) * self.ping_burst[1]
@@ -821,6 +836,8 @@ class MockH2:
             self.settings_ack_seen = True
         elif t == PING and not flags & ACK:
             self.out += frame(PING, ACK, 0, payload)
+        elif t == PING:
+            self.unanswered_ping_at = None
         elif t == RST_STREAM:
             self.reqs.pop(stream, None)
         elif t == HEADERS:

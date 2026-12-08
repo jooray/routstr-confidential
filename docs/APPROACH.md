@@ -145,7 +145,7 @@ Rates are frozen per request from the offer the request names. An offer is serve
 
 The outcomes per request are v2's per session: the reservation is released if the provider never got the request (less the abandon fee) or refused it (less the session fee for a 429/503 or 401/402/403, the abandon fee for any other 4xx), and charged in full for another 5xx or when the client withholds its disclosure after the release. A usage event that names another model id is logged, not refused: π_WIN already bound the model.
 
-Idle: the node closes a connection with no request in flight `idle_timeout_s` after `head_written` or the last settlement. A connection takes one of the node's session slots for its life and counts against its address's unused-connection limit until its first `body_released`.
+Idle: the node closes a connection with no request in flight `idle_timeout_s` after the last settlement or, before the first, after the provider's first byte (the sidecar reports it in `head_written`). A connection takes one of the node's session slots for its life and counts against its address's unused-connection limit until its first `body_released`.
 
 ## Latency: pooling and pre-warm
 

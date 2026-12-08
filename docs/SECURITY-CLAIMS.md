@@ -49,7 +49,18 @@ symbolic term algebra. What it adds to the statuses above, and what it does not:
   behind claim 3's factor of 8; claim 9 at byte level (records and frames) and at the level of the
   sidecar's state machine (an inductive invariant over every reachable state); claim 10 (the SSE suffix
   lemma: model output cannot fake a usage tail) and claim 11 under H9; claim 12's bounds and count; claims
-  15 and 16 as properties of the money rules, the GOAWAY window and the eviction rules.
+  15 and 16 as properties of the money rules, the GOAWAY window and the eviction rules (claim 16 under the
+  provider timing of H5 and H12, `Money.Provider.Timely`).
+- **An independent review (2026-12-08)** found four places where the model and the code agreed and were
+  both wrong, or where a theorem's hypothesis hid a client lever: the node's idle time counted from
+  `head_written` (a client holding `release_head` back could make the provider's idle close come first,
+  row 5); a provider close during a slow reservation read as row 5; a disclosure that overtook a records
+  π_WIN was handled after the proven records were written; an eviction with no deposit held made a request
+  cheaper than leaving it. All four are fixed in the code and the model (`node_idle_first` now counts
+  from the provider's first byte; regressions `deferred_refusal_goes_first`,
+  `evicted_request_pays_as_abandoned`), and a fifth lever (a withheld PING ACK) became provider
+  requirement H12. The lesson for a reader: a theorem here is only as strong as its timing hypotheses and
+  as faithful as the step function it is about.
 - **Every rule the proofs use is shown load-bearing:** removing it gives a concrete counterexample in the
   model (e.g. TLS padding without the last-byte window hides a HEADERS frame; without the window rule an
   idle GOAWAY ends a request for the session fee).

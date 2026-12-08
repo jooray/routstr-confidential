@@ -559,8 +559,6 @@ class Session {
   requestOpen = false
   /** That request, as far as the node answered it (for its signed outcome, §12.10). */
   openReq: OpenRequest | undefined
-  /** The credential the open request named (`request.auth`). */
-  openAuth: unknown
   /** The request we last released (framing "2": sent a `release` for; "1.1": proved its final record). */
   releaseSentN: number | undefined
   /** The node refused a request with a 5xx of its own and accepted none after it (§12.10 row 6). */
@@ -681,7 +679,7 @@ class Session {
           this.bodyReleased = true
           if (this.openReq && m.n === this.openReq.n) this.openReq.bodyReleased = true
         }
-        if (m.type === 'request_refused' && refusalMarksNodeFailure(m, this.openAuth)) this.refused5xx = true
+        if (m.type === 'request_refused' && refusalMarksNodeFailure(m)) this.refused5xx = true
         if (m.type === 'request_ok') this.refused5xx = false
         if (m.type === 'request_ok' && this.openReq && m.n === this.openReq.n) {
           this.openReq.accepted = true
@@ -838,7 +836,6 @@ class Session {
     trace('->', shown((obj as any)?.type))
     if ((obj as any)?.type === 'request') {
       this.requestOpen = true
-      this.openAuth = (obj as any).auth
       // A `request` while one is open is a protocol error the node refuses
       // (one request at a time): the open one is still the one at stake.
       this.openReq ??= { n: Number((obj as any).n), accepted: false, bodyReleased: false, disclosed: false }

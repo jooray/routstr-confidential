@@ -840,6 +840,7 @@ Checked by `provider-profile-check.py --h2`; an operator offers `"2"` only when 
 | H9 | an error response's HEADERS frame lies in a record that starts at a frame boundary (the frames before it in the record being of the kinds §5.4 allows); for a refusal of a request's stream (§5.4.1), record `i` starts at a frame boundary (the later records are read on from their byte 0 as one byte stream, so frames may span them; they need only be unpadded and hold no KeyUpdate). This is what keeps a disclosure from starting inside the provider's own binary bytes (a header block, a PING or GOAWAY payload): the zero bytes of a frame header (§5.4, risk 5) exclude a start inside JSON text only |
 | H10 | the provider's SETTINGS and PING frames, each of which needs a control record of C (SETTINGS ACK, PING ACK), stay within S's control-record allowance (§12.6) over the connection's life |
 | H11 | the provider waits at least 5 s after its handshake for the HTTP/2 preface: S counts a close after the connection head towards the withdrawal of `"2"` only when the head was written within `H2_HEAD_PROMPT` (5 s) of the provider's first byte (§2.1), so a provider with a shorter timer fails honest clients on a slow link and lets a slow client's connections count. The tool writes the head 6 s after the handshake and needs the connection to stay open and answer a request by index |
+| H12 | the provider does not end an idle connection sooner because its PINGs go unanswered: a connection that acknowledged its SETTINGS but answers no PING stays open for `h2.idle_secs − 10` and then answers a request by index. S cannot read the provider's records, so a withheld PING ACK (or one with a wrong payload) looks like an idle connection; a keep-alive provider that closed on it would let C end an unused connection as the provider's own close (§12.10 row 5, released). A provider that sends no PING passes |
 
 **H10 in detail.** S lets a connection carry 16 control records, and one more per 10 s since `head_written`,
 with at most 16 queued at once (§12.6, `CTL_BURST`, `CTL_REFILL`, `MAX_QUEUED_CTL` in
@@ -973,8 +974,14 @@ correlations + 6.4 k per block).
 
 ### 8.2 Idle
 
-The node closes a connection with no request in flight `idle_timeout_s` after `head_written` or the last
-settlement (`closed`, reason `idle`). The client's pool uses a shorter idle time than the node's.
+The node closes a connection with no request in flight `idle_timeout_s` after the last settlement, or,
+before the first one, after the provider's first byte (`closed`, reason `idle`). The provider's idle or
+preface timer may run from its handshake, not from the connection head, and the head goes out when C sends
+`release_head`, up to 600 s later: counted from `head_written`, a client that held `release_head` back
+would make the provider's idle close come first and end an unused connection as row 5 of §12.10 (released).
+S therefore tells N how long after the provider's first byte it wrote the head (`head_written`
+`since_answer_ms`, §12.5), and N counts the first idle time from `head_written` less that. A refused
+request is no activity. The client's pool uses a shorter idle time than the node's, counted the same way.
 
 ### 8.3 Fees
 
@@ -1604,9 +1611,13 @@ or `{"type":"request","n":k,"kind":"images","model","variant","count","body_len"
   from it. A 5xx receipt after a `request_ok` without it may charge at most the session fee if still due.
 - **C MUST NOT send a record of the request (framing `"1.1"`: the ClientHello) before `request_ok`.**
 
-`N → C  {"type":"request_refused","n","status","reason"[,"detail"]}`: the request is not accepted, nothing
-is held for it, and the connection stays as it was (READY, or ARMED in framing `"1.1"`). The next `request`
-carries the same `n`.
+`N → C  {"type":"request_refused","n","status","reason","node_fault"[,"detail"]}`: the request is not
+accepted, nothing is held for it, and the connection stays as it was (READY, or ARMED in framing `"1.1"`).
+The next `request` carries the same `n`. `node_fault` (a boolean, N only; a sidecar's refusal has none):
+`true` when the refusal marks the connection for §12.10 row 6, a 5xx of the node's own reservation path
+(its database, the sidecar offer it could not fetch, its pricing mode); `false` for every refusal about
+what the request named. C holds the deposit's outcome to it (row 6): it cannot tell the two apart by
+itself.
 
 | From | `status` | `reason` |
 |---|---|---|
@@ -1645,7 +1656,10 @@ record sent before `request_ok`.
    (`images.head_template` for images) with `{LEN}` = `body_len`. C rebuilds it and compares every byte,
    `head_len` and `key_offsets`.
 5. π_NK (`pi_nk`); `C → N  {"type":"release_head"}`; N writes the head record (epoch 0, seq 0) and a
-   KeyUpdate (seq 1) in one write; `N → C  {"type":"head_written"}`.
+   KeyUpdate (seq 1) in one write; `N → C  {"type":"head_written","since_answer_ms"}`. `since_answer_ms`:
+   how long after the provider's first byte (its answer to the ClientHello) S wrote the head, an integer
+   in 0..600000. N and C count the connection's first idle time from `head_written` less this (§8.2); N
+   without it (an older sidecar) counts from when the connection took its slot, C from its `setup`.
 
 A binary frame between C's Finished and `head_written` is refused in framing `"2"`; in framing `"1.1"` body
 records sent early are held and relayed after the head (as v2).
@@ -1762,6 +1776,11 @@ connection began (handshake flight included).
   nothing else) after `upstream_closed_early`. The settlement `usage` is `{"refused":"rst_stream","error_code":7,"choices":[]}`
   or `{"refused":"goaway","error_code":0,"last_stream_id":L,"choices":[]}`; the connection then closes
   (`closed`, `error_settled`).
+- A `disclose_head`, `disclose_reset` or `accept` that arrives while a π_WIN of client records is still
+  running (C may learn the proof's verdict first) waits for that proof's result, and S handles it before
+  anything else: no record of the batch that proof covered, no next batch and no `body_released` goes out
+  ahead of it. A refusal or an error head of a request written in part thus stops its remaining records,
+  as when it arrives with no proof running (one waiting disclosure at a time; a second one is refused).
 
 **Framing `"1.1"`.** The provider closes the connection after its response. N then sends the `attestation`
 on its own. After it:
@@ -1923,7 +1942,7 @@ request the sidecar or N refused (`request_refused`) has none; neither has a req
 | The request ends… | Its reservation |
 |---|---|
 | refused (`request_refused`) | never made, or released in full |
-| accepted, the connection ends before `body_released` (a failed π_WIN, the client leaves, the time limit) | released; the abandon fee is kept, except when the deposit is charged for it (below) |
+| accepted, the connection ends before `body_released` (a failed π_WIN, the client leaves, the time limit, an eviction) | released; the abandon fee is kept, except when the deposit is charged for it (below). An evicted request states `evicted`: released in full when the deposit was charged for it, else (no deposit held, `connection_deposit_msat` 0) the abandon fee, so that a client closing its own connection with a newer setup never pays less than by leaving it |
 | accepted, the connection ends before `body_released` with the sidecar's `fault` (`"upstream"`, `"node"`) or with its socket lost | released in full: not the client's doing |
 | before `body_released`, the provider closed (`upstream_closed_early`) and no answer was disclosed within 60 s (§5.4.2), whatever `response_bytes` and `client_caused` say | as an accepted request the client left: released; the abandon fee is kept, or the deposit is charged for it |
 | after `body_released` with no settlement | charged in full |
@@ -1958,7 +1977,7 @@ settled request, first matching row:
 | 2 | no session slot, the sidecar unreachable, or it refused the setup | released | `not_started` |
 | 3 | the sidecar reported `fault: "upstream"` (the provider unreachable, `h2` not selected, framing `"2"` withdrawn, the provider closed without a byte in answer to the ClientHello in either framing) | released | `provider_unreachable` |
 | 4 | the sidecar reported `fault: "node"`, or its socket ended without `error` or `closed` | released | `sidecar_failure` |
-| 5 | the provider closed the open, idle connection before any request (`closed`, `upstream_closed`, without `after_client_frames`: no control frame of C the provider did not ask for and no record of C written in the 10 s before the close, §12.9) | released | `provider_closed` |
+| 5 | the provider closed the open, idle connection before any request (`closed`, `upstream_closed`, without `after_client_frames`: no control frame of C the provider did not ask for and no record of C written in the 10 s before the close, §12.9), while no `request` of C waited for or was in its reservation (N keeps no idle deadline then, and a credential C chose can make the reservation slow) | released | `provider_closed` |
 | 6 | the node refused a request of this connection with a 5xx of its own reservation path (below) **and accepted none after it**, or a settlement's billing write failed | released | `node_failure` |
 | 7 | a request was written in full (`body_released`) and never settled | released (the reservation is charged) | `request_received` |
 | 8 | not used since 2026-11-24 (§5.4.2): a node before it released the deposit when the provider closed before a request's body was complete with response bytes and no `client_caused`; a provider's answer before the body was complete now settles only when disclosed (a settlement, none of these rows) | released (the request kept the session fee) | `provider_refused` |
@@ -1966,7 +1985,7 @@ settled request, first matching row:
 | 10 | no request in flight for `idle_timeout_s` | **charged** | `idle` |
 | 11 | `head_written` not reached within 600 s | **charged** | `setup_timeout` |
 | 12 | anything else: the client left, a failed handshake or π_NK, a protocol error, the provider closing during the handshake or after the client's control frames (`after_client_frames`), only refused requests | **charged** | `unused` |
-| 13 | a newer setup closed the connection under slot pressure while it had no settled request (§8.4; `closed` `evicted`, `"unused": true`). Checked after rows 1 to 8 and before rows 9 to 12; a request in flight (not yet written in full) is released in full | **charged** | `evicted` |
+| 13 | a newer setup closed the connection under slot pressure while it had no settled request (§8.4; `closed` `evicted`, `"unused": true`). Checked after rows 1 to 8 and before rows 9 to 12; a request in flight (not yet written in full) is released in full (with no deposit held it keeps the abandon fee, above) | **charged** | `evicted` |
 
 A node before 2026-11-23 released the deposit of an evicted connection whose address held fewer than its
 threshold (`evicted_released`, with `evicted.charge_from`); current clients accept that outcome from such a
@@ -1984,11 +2003,13 @@ a later request of the connection that the node accepts (`request_ok`) clears th
 make a connection free of deposit risk by provoking one refusal: a request accepted after it and then
 abandoned is row 9. Rows 3 and 4 come before row 6: a fault the sidecar reports (`"upstream"`, `"node"`) or
 its lost socket decides both the open request (released in full) and the deposit's reason, whatever node
-refusal came earlier on the connection. C cannot tell every 5xx about the credential a request named (a Cashu
-token the node cannot redeem now, the wallet lock its redemption waited for) from a failure of the node's own
-reservation path, so it reports a charged deposit in row 6's state only for a 5xx refusal of a request that
-named an API key (not a Cashu token) and whose detail is not `wallet_busy`, with no `request_ok` after it
-(detection only).
+refusal came earlier on the connection. A failure of the node's database under a request (a session it
+could not open, a write that failed, also inside the credential check) is the node's own, whatever the
+request named. C cannot tell every 5xx about the credential a request named (a Cashu token the node cannot
+redeem now, the wallet lock its redemption waited for) from a failure of the node's own reservation path,
+so N says which it is: `request_refused.node_fault` (§12.4). C reports a charged deposit in row 6's state
+only after a refusal with `node_fault: true` and no `request_ok` after it (detection only: N's word, held
+against N's own outcome).
 
 **A provider refusal is a settlement.** A request whose stream the provider refused unprocessed
 (`RST_STREAM(REFUSED_STREAM)`, or GOAWAY with `NO_ERROR` below it), disclosed by C (`disclose_reset`,
@@ -2168,4 +2189,5 @@ is never row 4: that row needs the sidecar's socket to end while the client's is
 | no wire change (2026-11-24): N garbles only after a complete first OT message, a bounded number at once; an empty multiplexer chunk ends the 2PC or proof channel; a `disclose_head`, `disclose_reset` or `accept` that overtakes the client records' π_WIN result waits for it; the connection's first SETTINGS ACK and a PING ACK after a server record do not make a provider close `after_client_frames` (row 5); a usage event that repeats a key is refused (both clients' parse and S); framing `"1.1"` carries a body in at most `3 + body_len / 4096` records; the images `max_count` of a sidecar offer is 1 to 4; a head template that could render beyond one record is refused at startup; C refuses a protected record whose outer type is not 23 (TLS-21); the clients hold an error receipt before `body_released` and `settled_without_receipt` before it to the abandon fee; a deposit the database could not charge does not pay for the request it ends; the provider obligations of §5.6 on server padding and KeyUpdates | §4, §5.4, §5.6, §8.4, §12.2, §12.10, `FORK-NOTES.md` |
 | no wire change (2026-11-27): a GOAWAY(`NO_ERROR`, last-stream-id below the stream) that reached N at most `W` before `request_ok` and less than `h2.idle_secs` after N's last write of the head or of a request record refuses an unmarked request (the provider's shutdown racing it; settled like a 429, the deposit released); a `RST_STREAM` before `request_ok` still refuses nothing; S keeps the latest server records' arrival times; the clients keep the GOAWAY's record when it arrives while the request is being opened | §5.4.1, §10.1, §12.8, §12.10 |
 | no wire change (2026-11-28), clients: a framing `"1.1"` usage window `R` holds the usage event's line and `data: [DONE]` and nothing before that line; a chunk boundary inside the event's `data: ` leaves no window, and the client discloses nothing (shared vectors `usage-window-vectors.json`, validated by S) | §5.4 |
+| 2026-12-08, from an independent review of the Lean formalization (wire change: `head_written.since_answer_ms`, `request_refused.node_fault`): N counts a connection's first idle time from the provider's first byte, not from `head_written`, so a client holding `release_head` back cannot make the provider's idle close come first (row 5); a provider close while a `request` of C waits for or is in its reservation is not row 5; S handles a disclosure that overtook the client records' π_WIN before writing any further record (a refused request got its records and `body_released` written first); an evicted request with no deposit held keeps the abandon fee (reason `evicted`; the clients' ceiling for `evicted` is the abandon fee); a database failure under a request or its credential check is the node's (row 6); C judges row 6 by `node_fault`; provider requirement H12 (an idle connection whose PINGs go unanswered stays open) | §5.6, §8.2, §12.4, §12.5, §12.8, §12.10 |
 | no wire change (2026-12-07), from the Lean formalization (`formal/`): a provider close of a connection that carried no request is marked `after_client_frames` also when it came less than 10 s after S wrote any record of C (a record with a wrong GCM tag, which π_WIN does not cover, is answered at once), so row 5 releases the deposit only for the provider's own close; H5 also asks the provider to keep a connection open with its SETTINGS unacknowledged (as the clients' spares are); `h2.idle_secs` at least 20 (S, N and the clients refuse less; N offers no `"2"` from such a sidecar offer); a GOAWAY after a late first write is refused from `h2.idle_secs − 5 s`; a GOAWAY counts when received less than `W` after `request_ok`; only a 5xx of the node's own reservation path marks row 6; clients refuse an offer whose abandon fee is below its session fee; provider requirements H8 (no frame after END_STREAM; a raw `\ndata: ` only at an event start) and H9 (only record `i` of a refusal at a frame boundary) made explicit; wording of §5.3.1, §7.1, §8.4, §12.6 aligned with the code | §5.3.1, §5.4, §5.4.1, §5.6, §7.1, §8.1, §8.4, §12.6, §12.9, §12.10 |

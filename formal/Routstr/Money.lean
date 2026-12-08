@@ -321,7 +321,7 @@ def rule : Reason → Bool → Option Ceil
   | .providerUnreachable, true => none
   | .sidecarFailure, false => some .zero
   | .sidecarFailure, true => none
-  | .evicted, false => some .zero
+  | .evicted, false => some .abandonFee
   | .evicted, true => none
   | .requestAbandoned, false => some .abandonFee
   | .requestAbandoned, true => none
@@ -418,9 +418,8 @@ def finalizeUnsettled (r : Req) (s : FinState) : Reason × Nat :=
   else match s.fault with
     | some f => (f.reason, 0)
     | none =>
-      if s.evicted && !r.settledBefore then (.evicted, 0)
-      else if s.engaged && min (codeAbandon r.fees r.settledBefore) r.reserved > 0 then
-        (.requestAbandoned, min (codeAbandon r.fees r.settledBefore) r.reserved)
+      if s.engaged && min (codeAbandon r.fees r.settledBefore) r.reserved > 0 then
+        (if s.evicted then .evicted else .requestAbandoned, min (codeAbandon r.fees r.settledBefore) r.reserved)
       else if s.depositForRequest then (if s.evicted then .evicted else .requestAbandoned, 0)
       else if s.engaged then (.requestAbandoned, 0)
       else (.notStarted, 0)
@@ -446,12 +445,10 @@ theorem finalize_within_ceiling (r : Req) (s : FinState) (h : r.fees.WF) (d : Op
       | none =>
         simp only [Bool.false_eq_true, ↓reduceIte, hab]
         split
-        · simp [withinCeiling, ceilingFor, rule, Req.octx, hrel]
+        · split <;> (simp only [withinCeiling, ceilingFor, rule, Req.octx, hrel]; omega)
         · split
-          · simp only [withinCeiling, ceilingFor, rule, Req.octx, hrel]; omega
-          · split
-            · split <;> simp [withinCeiling, ceilingFor, rule, Req.octx, hrel]
-            · split <;> simp [withinCeiling, ceilingFor, rule, Req.octx, hrel]
+          · split <;> simp [withinCeiling, ceilingFor, rule, Req.octx, hrel]
+          · split <;> simp [withinCeiling, ceilingFor, rule, Req.octx, hrel]
     · simp [withinCeiling, ceilingFor, rule, Req.octx, hrel]
   · cases hfs : s.failedSettlement <;> simp [withinCeiling, ceilingFor, rule, Req.octx, hrel]
 
@@ -856,11 +853,15 @@ def afterClientFrames (c : CloseObs) : Bool :=
 `badTagCloses`: RFC 8446 §5.2 (MUST: `bad_record_mac` and close) — the gates' `h2-t-bad-tag` relies on it.
 `extraSettingsAckCloses`: an unsolicited SETTINGS ACK is a connection error (RFC 9113 §6.5).
 `settingsTimeoutCloses`: the provider closes when its SETTINGS is never acknowledged (RFC 9113 §6.5.3,
-SETTINGS_TIMEOUT, a MAY). -/
+SETTINGS_TIMEOUT, a MAY).
+`pingTimeoutCloses`: the provider closes an idle connection whose PING went unanswered (a keep-alive
+check). N cannot read the provider's records, so it cannot tell a withheld PING ACK from an idle
+connection. -/
 structure Provider where
   badTagCloses : Bool
   extraSettingsAckCloses : Bool
   settingsTimeoutCloses : Bool
+  pingTimeoutCloses : Bool := false
 deriving Repr
 
 /-- The provider closes the connection in reaction to one of these control records. -/
@@ -884,10 +885,11 @@ def Provider.closesOn (p : Provider) (acked : Bool) (ws : List CtlWrite) : Bool 
   than the rejected record, so the bound holds a fortiori for the last write.
 * `h5`: the provider does not close a connection for its SETTINGS being unacknowledged within
   `h2.idle_secs` (§5.6 H5, checked by `provider-profile-check.py --h2` on a connection that idles with the
-  ACK held, as the clients' spares do; the node ends an idle connection earlier). -/
+  ACK held, as the clients' spares do; the node ends an idle connection earlier).
+* `h12`: nor for its PINGs going unanswered (§5.6 H12, a connection that idles answering no PING). -/
 def Provider.Timely (p : Provider) (c : CloseObs) : Prop :=
   (p.reactsOn false c.ws = true → ∃ t, c.sinceLast = some t ∧ t < clientRecordAnswerMs) ∧
-  p.settingsTimeoutCloses = false
+  p.settingsTimeoutCloses = false ∧ p.pingTimeoutCloses = false
 
 /-- The ends of a connection that had no settled request, as the node then sees them. -/
 inductive End
@@ -906,6 +908,13 @@ inductive End
   /-- the provider closed the open connection on its own (a restart, its idle timer); the sidecar marks it
   by the same rule (`c`) -/
   | providerOwnClose (c : CloseObs)
+  /-- an unused connection whose client withheld its answer to a PING of the provider (it writes nothing,
+  so `c` holds only what it wrote before); a keep-alive provider then closes it -/
+  | providerClosedOnWithheldPing (c : CloseObs)
+  /-- the provider closed the connection while a `request` of the client waited for or was in its
+  reservation (the node's session loop keeps no idle deadline then; a Cashu token whose mint answers late
+  makes the reservation slow at the client's choice) -/
+  | providerCloseWhileReserving
   /-- a newer setup closed the connection under slot pressure (§8.4) -/
   | evicted
   /-- the sidecar reported `fault: "upstream"` / `"node"`, or its socket was lost -/
@@ -927,6 +936,10 @@ def End.obs (e : End) (accepted : Bool) : EndObs :=
   | .providerOwnClose c =>
     ⟨false, if !accepted && !afterClientFrames c then some .providerClosed else none,
       false, true, false, b, .unused⟩
+  | .providerClosedOnWithheldPing c =>
+    ⟨false, if !accepted && !afterClientFrames c then some .providerClosed else none,
+      false, true, false, b, .unused⟩
+  | .providerCloseWhileReserving => ⟨false, none, false, true, false, b, .unused⟩
   | .evicted => ⟨false, none, false, true, false, b, .evicted⟩
   | .fault f => ⟨false, some (match f with | .upstream => .providerUnreachable | .node => .sidecarFailure),
       false, true, false, b, .unused⟩
@@ -935,8 +948,9 @@ def End.obs (e : End) (accepted : Bool) : EndObs :=
 `providerClosedAfterCtl c` the provider must actually close on the client's records `c.ws` (in reaction
 to one of them, or for a SETTINGS the client never acknowledged). -/
 def End.ClientCaused (p : Provider) : End → Bool
-  | .clientGone | .nodeIdle | .setupTimeout | .earlyCloseUndisclosed => true
+  | .clientGone | .nodeIdle | .setupTimeout | .earlyCloseUndisclosed | .providerCloseWhileReserving => true
   | .providerClosedAfterCtl c => p.closesOn false c.ws
+  | .providerClosedOnWithheldPing _ => p.pingTimeoutCloses
   | _ => false
 
 /-- The marking of risky control records covers every closing reaction to records with honest tags,
@@ -967,15 +981,17 @@ after the client's records is never read as row 5 (`provider_closed`, released):
 comes within `CLIENT_RECORD_ANSWER` of N's last write of a client record, which the sidecar marks
 (`after_client_frames`), and a close for a SETTINGS the client never acknowledged does not happen (H5). -/
 theorem claim16_deposit (p : Provider) (e : End) (accepted : Bool) (hc : e.ClientCaused p = true)
-    (htime : ∀ c, e = .providerClosedAfterCtl c → p.Timely c) :
+    (htime : ∀ c, e = .providerClosedAfterCtl c → p.Timely c) (h12 : p.pingTimeoutCloses = false) :
     (depositVerdict (e.obs accepted)).1 = true := by
   cases e with
   | clientGone => cases accepted <;> decide
+  | providerCloseWhileReserving => cases accepted <;> decide
+  | providerClosedOnWithheldPing c => simp [End.ClientCaused, h12] at hc
   | nodeIdle => cases accepted <;> decide
   | setupTimeout => cases accepted <;> decide
   | earlyCloseUndisclosed => cases accepted <;> decide
   | providerClosedAfterCtl c =>
-    obtain ⟨hreact, hpre⟩ := htime c rfl
+    obtain ⟨hreact, hpre, -⟩ := htime c rfl
     simp only [End.ClientCaused, Provider.closesOn, Bool.or_eq_true, Bool.and_eq_true,
       Bool.not_eq_true'] at hc
     have hflag : afterClientFrames c = true := by
@@ -991,7 +1007,7 @@ theorem claim16_deposit (p : Provider) (e : End) (accepted : Bool) (hc : e.Clien
 /-- The timing assumption is satisfiable for the provoking client: the connection's first SETTINGS ACK
 with a wrong tag, the provider's `bad_record_mac` and close 70 ms later. Charged. -/
 example :
-    let p : Provider := ⟨true, true, false⟩
+    let p : Provider := ⟨true, true, false, false⟩
     let c : CloseObs := ⟨[CtlWrite.mk .settingsAck false true], some 70, true⟩
     End.ClientCaused p (.providerClosedAfterCtl c) = true ∧ p.reactsOn false c.ws = true ∧
     (depositVerdict ((End.providerClosedAfterCtl c).obs false)).1 = true := by decide
@@ -999,7 +1015,7 @@ example :
 /-- Non-vacuity: a client that sends a second SETTINGS ACK (honest tags) and has the provider close the
 unused connection is charged, by the risky marking alone, however late the close. -/
 example :
-    let p : Provider := ⟨true, true, false⟩
+    let p : Provider := ⟨true, true, false, false⟩
     let c : CloseObs := ⟨[CtlWrite.mk .settingsAck false false, CtlWrite.mk .settingsAck false false],
       some 200000, true⟩
     p.closesOn false c.ws = true ∧ riskyOnly c = true ∧
@@ -1025,7 +1041,7 @@ connection's first SETTINGS ACK — exempt from it — sent with a flipped GCM t
 provider close with `bad_record_mac`; the close is unmarked, the node sets `provider_closed` (row 5) and
 releases the deposit. The same works with an owed PING ACK. The sidecar's rule marks both. -/
 example :
-    let p : Provider := ⟨true, true, false⟩
+    let p : Provider := ⟨true, true, false, false⟩
     let c : CloseObs := ⟨[CtlWrite.mk .settingsAck false true], some 70, true⟩
     let old : EndObs := ⟨false, if !riskyOnly c then some .providerClosed else none, false, true, false,
       none, .unused⟩
@@ -1033,7 +1049,7 @@ example :
     afterClientFrames c = true := by decide
 
 example :
-    let p : Provider := ⟨true, true, false⟩
+    let p : Provider := ⟨true, true, false, false⟩
     let c : CloseObs := ⟨[CtlWrite.mk .settingsAck false false, CtlWrite.mk .pingAck true true], some 70, true⟩
     End.ClientCaused p (.providerClosedAfterCtl c) = true ∧ riskyOnly c = false ∧
     afterClientFrames c = true := by decide
@@ -1043,17 +1059,34 @@ connection whose client never acknowledges its SETTINGS; the client wrote nothin
 mark the close, and it is row 5 (released). The sidecar does not mark it on purpose (honest spares hold the
 ACK); such a provider fails H5 and is not offered framing "2". -/
 example :
-    let p : Provider := ⟨true, true, true⟩
+    let p : Provider := ⟨true, true, true, false⟩
     let c : CloseObs := ⟨[], none, true⟩
     End.ClientCaused p (.providerClosedAfterCtl c) = true ∧ ¬ p.Timely c ∧
     depositVerdict ((End.providerClosedAfterCtl c).obs false) = (false, .providerClosed) := by
   refine ⟨by decide, ?_, by decide⟩
-  intro ⟨_, h⟩; cases h
+  intro ⟨_, h, _⟩; cases h
+
+/-- **Necessity of H12** (counterexample of the 2026-12-08 review). A keep-alive provider that closes an
+idle connection whose PING went unanswered lets the client end an unused connection as the provider's
+own close: it withholds the PING ACK, so nothing of it is written and the sidecar cannot mark the close
+(row 5, released). Such a provider fails H12 and is not offered framing "2". -/
+example :
+    let p : Provider := ⟨true, true, false, true⟩
+    let c : CloseObs := ⟨[], none, true⟩
+    End.ClientCaused p (.providerClosedOnWithheldPing c) = true ∧ ¬ p.Timely c ∧
+    depositVerdict ((End.providerClosedOnWithheldPing c).obs false) = (false, .providerClosed) := by
+  refine ⟨by decide, ?_, by decide⟩
+  intro ⟨_, _, h⟩; cases h
+
+/-- A provider close while a request of the client waits for its reservation is not row 5: the deposit
+is charged (`unused`), the client having chosen the credential that made the reservation slow. Before
+2026-12-08 the node read it as the provider closing an idle connection and released the deposit. -/
+example : depositVerdict (End.providerCloseWhileReserving.obs false) = (true, .unused) := by decide
 
 /-- **Necessity of the timing assumption.** A provider that rejected a record only after
 `CLIENT_RECORD_ANSWER` would make the close row 5 again: `Provider.Timely` is a real hypothesis. -/
 example :
-    let p : Provider := ⟨true, true, false⟩
+    let p : Provider := ⟨true, true, false, false⟩
     let c : CloseObs := ⟨[CtlWrite.mk .settingsAck false true], some 10000, true⟩
     End.ClientCaused p (.providerClosedAfterCtl c) = true ∧ ¬ p.Timely c ∧
     depositVerdict ((End.providerClosedAfterCtl c).obs false) = (false, .providerClosed) := by
@@ -1065,10 +1098,12 @@ example :
 /-- **Claim 16, request form (after the first settlement).** On a connection whose deposit a settlement
 already released, a request the sidecar accepted that ends before `body_released` without a disclosed
 answer and without a fault (the client left, failed a proof, or provoked an early close) costs
-`min(abandon ceiling, reserved)` = the abandon fee (`_fee` clamp), never less. -/
+`min(abandon ceiling, reserved)` = the abandon fee (`_fee` clamp), never less; an eviction that cuts it
+(no deposit paid for it) names `evicted` with the same cost. -/
 theorem claim16_request (r : Req) (h : r.fees.WF) (hsb : r.settledBefore = true) (ev : Bool) :
     finalizeUnsettled r ⟨false, false, none, ev, true, false⟩ =
-      if min r.fees.abandon r.reserved > 0 then (.requestAbandoned, min r.fees.abandon r.reserved)
+      if min r.fees.abandon r.reserved > 0 then
+        (if ev then .evicted else .requestAbandoned, min r.fees.abandon r.reserved)
       else (.requestAbandoned, 0) := by
   have hab : codeAbandon r.fees true = r.fees.abandon := by
     unfold codeAbandon feeDue Fees.WF at *; simp; omega
@@ -1083,6 +1118,19 @@ example :
     let l : Last := ⟨r, ⟨false, false, none, false, true, false⟩⟩
     endMoney 2000 true (End.earlyCloseUndisclosed.obs true) (some l) =
       (2000, some (.requestAbandoned, 0)) := by decide
+
+/-- **An eviction never makes a request cheaper than leaving it** (row 13; counterexample of the
+2026-12-08 review). A framing-"1.1" request 1 still without its ClientHello may be evicted, also by its
+own client's newer setup. With a deposit held, the deposit pays for it and the request is released; with
+none (`connection_deposit_msat` 0) it keeps the abandon fee, as when its client leaves. -/
+theorem evicted_request_pays_as_abandoned :
+    let r : Req := ⟨.chat, ⟨300, 5000⟩, false, 9000, 0⟩
+    let fin : FinState := ⟨false, false, none, true, true, false⟩
+    let left : FinState := ⟨false, false, none, false, true, false⟩
+    endMoney 0 false (End.evicted.obs true) (some ⟨r, fin⟩) = (0, some (.evicted, 5000)) ∧
+    endMoney 0 false (End.clientGone.obs true) (some ⟨r, left⟩) = (0, some (.requestAbandoned, 5000)) ∧
+    endMoney 2000 true (End.evicted.obs true) (some ⟨r, fin⟩) = (2000, some (.evicted, 0)) := by
+  decide
 
 /-- **A provoked 4xx settles at the abandon fee, 0 by default** (§8.4, "A request the provider answers"). A request whose body the
 provider rejects (a 400 for a malformed private part of the JSON body) is answered with an error head the
@@ -1112,22 +1160,35 @@ def IdleSecsValid (idleSecs : Nat) : Prop := minIdleSecs ≤ idleSecs ∧ idleSe
 instance (idleSecs : Nat) : Decidable (IdleSecsValid idleSecs) :=
   inferInstanceAs (Decidable (_ ∧ _))
 
-/-- **Idle is charged, not row 5** (§8.2, §12.10 rows 5 vs 10). Times in ms. The sidecar writes the head
-at `hw`; the node learns it (`head_written`) at `hs ≥ hw` and closes at `hs + nodeIdleS·1000`. The provider's
-idle close is sent no sooner than `pIdle` after its last activity, which is no earlier than `hw`, and
-reaches N no earlier than it is sent. If `pIdle ≥ h2.idle_secs` (H5 read as a timing bound), the offer's
+/-- **Idle is charged, not row 5** (§8.2, §12.10 rows 5 vs 10). Times in ms. The provider's first byte
+arrives at `pa`; the sidecar writes the head at `hw ≥ pa` and tells the node `since_answer_ms = hw − pa`
+with `head_written`, which the node learns at `hs ≥ hw`. The node counts the first idle time from
+`hs − (hw − pa)` and closes `nodeIdleS` later. The provider's idle close is sent no sooner than `pIdle`
+after its last activity, which is no earlier than its handshake (`pa`): its idle or preface timer may run
+from there, not from the head. If `pIdle ≥ h2.idle_secs` (H5 read as a timing bound), the offer's
 `h2.idle_secs` passed validation (`IdleSecsValid`: at least 20) and the node learns `head_written` less
-than 10 s after the write, the node's idle close comes strictly first: an idling client pays row 10. -/
-theorem node_idle_first (hw hs idleTimeoutS idleSecs pIdle provClose : Nat)
-    (hhs : hw ≤ hs) (hlat : hs < hw + 10000) (hvalid : IdleSecsValid idleSecs)
-    (hP : idleSecs * 1000 ≤ pIdle) (hpc : hw + pIdle ≤ provClose) :
-    hs + nodeIdleS idleTimeoutS idleSecs * 1000 < provClose := by
+than 10 s after the write, the node's idle close comes strictly first, however late the client let the
+head go out: an idling client pays row 10. -/
+theorem node_idle_first (pa hw hs idleTimeoutS idleSecs pIdle provClose : Nat)
+    (hpa : pa ≤ hw) (hhs : hw ≤ hs) (hlat : hs < hw + 10000) (hvalid : IdleSecsValid idleSecs)
+    (hP : idleSecs * 1000 ≤ pIdle) (hpc : pa + pIdle ≤ provClose) :
+    (hs - (hw - pa)) + nodeIdleS idleTimeoutS idleSecs * 1000 < provClose := by
   have hsecs : 20 ≤ idleSecs := hvalid.1
   unfold nodeIdleS
   have : min idleTimeoutS (max 10 (idleSecs - 10)) ≤ idleSecs - 10 := by omega
   have : min idleTimeoutS (max 10 (idleSecs - 10)) * 1000 ≤ (idleSecs - 10) * 1000 :=
     Nat.mul_le_mul this (Nat.le_refl _)
   omega
+
+/-- **Necessity of counting from the provider's first byte** (counterexample of the 2026-12-08 review).
+Counted from `head_written` alone, a client that holds `release_head` back 20 s (well inside the 600 s a
+head may take) makes a provider whose idle timer runs from its handshake close first: row 5, the deposit
+released for a connection the client never used. -/
+example :
+    let pa := 0; let hw := 20000; let hs := 20005; let idleSecs := 300
+    let provClose := pa + idleSecs * 1000
+    IdleSecsValid idleSecs ∧ provClose < hs + nodeIdleS 290 idleSecs * 1000 ∧
+      (hs - (hw - pa)) + nodeIdleS 290 idleSecs * 1000 < provClose := by decide
 
 /-- **Necessity of the minimum of 20.** With `h2.idle_secs` below 20 the node idles
 `max(10, idle_secs − 10) = 10` s, no margin left: at `idle_secs = 10` the node's deadline equals the

@@ -329,7 +329,8 @@ block (`routstrd/docs/confidential-upstream.md`). Run it with Bun and send
   vision model bills an image as prompt tokens; A14 = a cap alias such as
   `max_output_tokens` in the private part does not lift the pinned cap);
   `--images` I1–I10 (three paid images, up to four more for I10: the other
-  count key, an explicit size, the other format key in the private part); **`--h2` H1–H8, H10, H11** (§5.6: what framing "2" needs; H10 = the
+  count key, an explicit size, the other format key in the private part); **`--h2` H1–H8, H10–H12** (§5.6: what framing "2" needs; H12 = an idle connection that answers no PING
+  stays open for `h2.idle_secs` - 10; H10 = the
   provider's PING and SETTINGS stay within the sidecar's control-record allowance, 16 and one per 10 s,
   counted on the idle connection; H11 = the provider waits at least 5 s after its handshake for the HTTP/2
   preface, the sidecar's `H2_HEAD_PROMPT`: the tool writes the head 6 s late; idles one
@@ -547,7 +548,17 @@ Both speak protocol v3 (`main`; v2 is archived on their `v2` branches). The PWA 
   clients refuse a protected record of outer type other than 23 (TLS-21)
   and bound a pre-release 5xx receipt and `settled_without_receipt` before
   release by the abandon fee; a deposit the database refused to charge no
-  longer pays for the request it ends.
+  longer pays for the request it ends. **2026-12-08 (wire change, from the second
+  opinion on `formal/`):** `head_written` carries `since_answer_ms` and the
+  node (and the clients' pools) count the first idle time from the
+  provider's first byte; `request_refused` carries `node_fault` and the
+  clients judge row 6 by it alone; a provider close while a `request`
+  waits for or is in its reservation is not row 5; the sidecar handles a
+  disclosure that overtook a records π_WIN before writing anything more
+  (`proof_done` returns when `st.deferred` is set); an evicted request
+  with no deposit held keeps the abandon fee (reason `evicted`); a
+  database error under a request is the node's (row 6); provider
+  requirement H12.
 - **mpz2 is pinned to the fork `github.com/jooray/mpz2`**, branch `routstr-ct-selects` (the rev is in
   `crypto/twopc/Cargo.toml`, `crypto/zkbench/Cargo.toml` and the library's `crates/client-wasm/Cargo.toml`):
   upstream `eaca5f9` plus branch-free selects on secret bits, with the same values and bytes

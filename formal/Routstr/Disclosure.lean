@@ -902,7 +902,14 @@ frame boundary of the provider's frame stream: R, the plaintext from its byte 0 
 prefix of the encoding of the provider's frames `gs` from there), an accepted `disclose_head` shows a
 HEADERS frame the provider really sent on the request's stream, with END_HEADERS and the decoded
 `:status` in 400..599, and before it (from record `i` on) the provider sent nothing on the stream but
-WINDOW_UPDATE. Assumptions: H9 (as the hypothesis `hR`), π_WIN soundness (R is the plaintext). -/
+WINDOW_UPDATE. Assumptions: H9 (as the hypothesis `hR`), π_WIN soundness (R is the plaintext).
+
+What it does not say: anything about the records between `S_k` and record `i`, which the client chooses
+(`record ≥ S_k`). That the disclosed head is the stream's response, not a second `:status` after a 2xx
+the client skipped, rests on the provider speaking HTTP/2: after a final response a stream carries DATA
+and at most one trailer block, and a trailer has no pseudo-header (RFC 9113 §8.1, §8.3.2). A provider that
+sent a `:status 4xx` HEADERS after a `200` on the same stream could be disclosed as an error head
+(`error_head_after_a_2xx` below). -/
 theorem error_head_sound (status : Bytes → Option Nat) (s : Nat) (hs : s ≠ 0 ∧ s ≠ 1)
     (gs : List Frame) (hwf : ∀ g ∈ gs, g.WF) (R T : Bytes) (hR : R ++ T = encAll gs) (st : Nat)
     (hacc : parseErrorHead status R s = some st) :
@@ -1067,6 +1074,16 @@ theorem fabricated_error_head :
     (encAll gs).drop (10 + 9 + 2) = fakeHead ++ encAll [⟨tDATA, 1, 3, []⟩] ∧
     -- the provider sent no HEADERS frame with status 400
     (∀ g ∈ gs, g.ty = tHEADERS → staticStatus g.payload = some 200) := by
+  decide
+
+/-- **What `error_head_sound` leaves to the provider** (2026-12-08 review): on a stream that answered `200`
+and sent DATA, a later HEADERS frame with `:status 400`, disclosed from its own record, is accepted as the
+error head. An HTTP/2 provider never sends it (RFC 9113 §8.1: no second final response, trailers carry no
+pseudo-header); the theorem's guarantee starts at the disclosed record. -/
+theorem error_head_after_a_2xx :
+    let full : List Frame := [⟨tHEADERS, 4, 3, [0x88]⟩, ⟨tDATA, 0, 3, strB "hi"⟩, ⟨tHEADERS, 5, 3, [0x8c]⟩]
+    parseErrorHead staticStatus (encAll (full.drop 2)) 3 = some 400 ∧
+      (full.head?.map (fun f => staticStatus f.payload)) = some (some 200) := by
   decide
 
 /-- **The mitigation (§5.4: "a frame header (with its zero bytes) … which JSON text never has").** If

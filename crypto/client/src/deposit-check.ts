@@ -63,20 +63,16 @@ export interface DepositOutcome {
 /**
  * Whether a `request_refused` marks the connection for §12.10 row 6 (the
  * deposit released when the connection ends before another request is
- * accepted): a 5xx of the node's own reservation path. A 5xx about the
- * credential the request named is not one (a Cashu token the node cannot
- * redeem now, the wallet lock its redemption waited for, `wallet_busy`): the
- * client chose that credential, so the node may charge the deposit then. The
- * client tells them apart by what it sent: only a refusal of a request that
- * named an API key (not a Cashu token) and no `wallet_busy` marks it.
+ * accepted): a 5xx the node itself declares its own failure (`node_fault:
+ * true`: its database, the sidecar offer it could not fetch, its pricing
+ * mode). A refusal about what the request named (its credential, model or
+ * parameters) never marks it, whatever its status. The client cannot tell
+ * them apart by itself; it holds the node to its own word, so a deposit
+ * charged after such a refusal is a deviation.
  */
-export function refusalMarksNodeFailure(refused: any, requestAuth: unknown): boolean {
+export function refusalMarksNodeFailure(refused: any): boolean {
   const status = refused?.status
-  if (!(Number.isSafeInteger(status) && status >= 500 && status <= 599)) return false
-  if (typeof requestAuth !== 'string' || requestAuth.trim() === '' || /^cashu/i.test(requestAuth.trim())) return false
-  const detail = refused?.detail
-  const type = detail && typeof detail === 'object' ? (detail as any).error?.type ?? (detail as any).type : undefined
-  return type !== 'wallet_busy'
+  return Number.isSafeInteger(status) && status >= 500 && status <= 599 && refused?.node_fault === true
 }
 
 /** `evicted.unused_at_address` of a deposit outcome, if well formed (an older node also sent `charge_from`, ignored). */
