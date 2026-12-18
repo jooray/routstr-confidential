@@ -24,7 +24,7 @@ Each has `origin` = Routstr upstream and `fork` = `jooray/<repo>`.
 | `routstrd/` | **`confidential-upstream`** on `fork` (v3: the open PR #155; local branch `confidential-v3`, pushed as `confidential-upstream`); `confidential-v2` (v2 archive) | client daemon (TypeScript/Bun) |
 | `crypto/` | this repo, branch **`main`** (v3, the default branch; `v2` is the v2 archive, the same as the old `twopc-v2`, which stays as it was; `v1-poc` is v1) | the protocol implementation: `cu-crypto` (TLS 1.3 key schedule, GCM, RFC 8448/NIST vectors), `twopc` (the two-party key schedule `split-public-3` + `cu-2pc` binary; the local branch `split-public-2` is the first form of its predecessor), `zkbench` (mpz2 VOLE-ZK statements π_NK, π_WIN, π_C3S; `cu-prover` binary), `relay/` (**cu-sidecar**, the node's Rust side), `client/` (reference TS client `driver.ts`), `tools/` (gates, the provider profile check, `shape-proxy.py`), `runs/` (evidence) |
 | `paper/` | — | the paper (`paper.md` → `build.sh` → `paper.pdf`) |
-| `formal/` | this repo | Lean 4 formalization of protocol v3 (Lean core only; `lake build`; modules and assumptions in `formal/README.md`, its place among the claims in `docs/SECURITY-CLAIMS.md` "Formal model") |
+| `formal/` | this repo | Lean 4 formalization of protocol v3 (Lean core only; `lake build`; modules and assumptions in `formal/README.md`, its place among the claims in `docs/SECURITY-CLAIMS.md` "Formal model"); `formal/tla/`: TLA+ models of the sidecar's records, the node's money and `H2Guard`, checked with TLC (results and findings in its README) |
 | `docs/` | — | engineering docs and research (below) |
 | `PROTOCOL-V3.md` | — | the v3 specification; `PROTOCOL-V3-DRAFT.md` has the reasoning |
 
