@@ -378,7 +378,7 @@ block (`routstrd/docs/confidential-upstream.md`). Run it with Bun and send
 | measurements | loopback and shaped links (2/50, 2/10 Mbit/s, 40 ms one way) with `bench.sh` + `shape-proxy.py`: `crypto/PROGRESS-CONFIDENTIAL.md` |
 | `routstr-core` (node), `routstr-sdk`, `routstrd` | published on the forks (`confidential-2pc` in routstr-core and routstr-sdk, `confidential-upstream` in routstrd; PRs #855, #112, #155); their state and commands: `routstr-core/docs/confidential-upstream.md`, `routstrd/docs/confidential-upstream.md` |
 | browser library, PWA | v3 with `split-public-3`: library `main`, pinned by the PWA at `849516a` (wasm built by CI); PWA 0.2.21 deployed |
-| deployment | routstr.cypherpunk.today runs v3 since 2026-11-12 11:43 UTC; since 2026-12-08 09:25 CET node 0.5.1+g2e30aa8 (upstream `main` merged) and sidecar from `main` 1318fbb (`head_written.since_answer_ms`, `request_refused.node_fault`) (`split-public-3`; `h2.idle_secs` 300, offer `idle_timeout_s` 290), offer `http: ["2","1.1"]`, deposit 2000 msat |
+| deployment | routstr.cypherpunk.today runs v3 since 2026-11-12 11:43 UTC; since 2026-12-18 13:10 CET node 0.5.1+geefcc8f (upstream `main` merged again; PR branches core eefcc8f, SDK 21a7783, routstrd 865e907) and sidecar from `main` 1318fbb since 2026-12-08 (`head_written.since_answer_ms`, `request_refused.node_fault`) (`split-public-3`; `h2.idle_secs` 300, offer `idle_timeout_s` 290), offer `http: ["2","1.1"]`, deposit 2000 msat |
 
 Notes that outlive the port: the client needs `cu-2pc` next to `cu-prover`
 (or `CU_2PC`). The sidecar dials the provider only when the ClientHello
