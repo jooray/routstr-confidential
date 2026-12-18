@@ -859,6 +859,10 @@ export class H2Conn {
    * settles at the flat price. Nothing is disclosed and nothing proven.
    */
   private async settleAccept(cur: Cur): Promise<any> {
+    // Our own records must be proven first, as for an error head: a control
+    // record sent meanwhile (a PING ACK) may still wait for its π_WIN.
+    await this.drained()
+    await this.until(() => [...this.out.keys()].every((seq) => cur.seqs.includes(seq)), 'our records to be proven', 60000)
     for (let attempt = 0; ; attempt++) {
       await this.drained()
       const serverRecords = this.recvCount()

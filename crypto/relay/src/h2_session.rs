@@ -1085,6 +1085,22 @@ pub(crate) async fn proof_done(
     }
 }
 
+/// A disclosure deferred behind a records π_WIN that needs every client
+/// record proven (`accept`, `disclose_head`) found more queued meanwhile: a
+/// control record the client sent while that proof ran (a PING ACK owed to
+/// the provider). Prove them first and keep the disclosure deferred; the
+/// records are written only after it (`run_deferred` pumps then). True when
+/// a batch started; false when none can (nothing unproven, or a request
+/// still half received), and the disclosure is then handled as it is.
+pub(crate) fn prove_rest_first(shared: &Arc<SessionShared>, to_client: &mpsc::UnboundedSender<Message>, st: &mut Session) -> Result<bool> {
+    let waiting = st.h2.as_ref().is_some_and(|h| h.win.is_none() && h.queue.iter().any(|x| !x.proven));
+    if !waiting {
+        return Ok(false);
+    }
+    next_batch(shared, to_client, st)?;
+    Ok(records_proof_in_flight(st))
+}
+
 /// A π_WIN on the client's records is in flight (framing "2").
 pub(crate) fn records_proof_in_flight(st: &Session) -> bool {
     st.h2.as_ref().is_some_and(|h| matches!(h.win, Some(WinInflight::Records(_))))
@@ -1401,6 +1417,14 @@ pub(crate) fn on_disclose_reset(
         if q.ctl_written {
             bail!("a GOAWAY after a control record of the client was written inside the request does not refuse it");
         }
+    }
+    // A RST_STREAM refuses the stream only once the provider had it: in a
+    // record from the request's interval on (its first record written). One
+    // received earlier is a reset of an idle stream (RFC 9113 §5.1, a
+    // protocol error the provider may still answer past), so it proves no
+    // refusal of the request that the client then sent on it.
+    if !matches!(refusal, h2::Refusal::GoAway { .. }) && q.s_k.is_none_or(|s_k| refusing_record < s_k) {
+        bail!("a RST_STREAM that arrived before any record of request {n} was written refuses nothing of it (server record {refusing_record})");
     }
     if q.s_k.is_none() {
         // Nothing of the request reached the provider: its interval is empty,
@@ -2954,6 +2978,57 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_deferred_disclosure_waits_for_a_control_record_queued_behind_it() {
+        // The disclosure waits for a records π_WIN; meanwhile the client
+        // queues a PING ACK (the provider pinged again). The deferred
+        // disclosure must not fail on that unproven record: it is proven in
+        // a batch of its own first, and the disclosure is handled after it.
+        let app = app_state(false);
+        let (sh, _ev) = shared(&app);
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (mut w, _up) = upstream().await;
+        let block = [0x20, 0x8d, 0x00, 0x04, b'd', b'a', b't', b'e', 0x03, b'x', b'y', b'z'];
+        let head = h2::frame(h2::HEADERS, h2::END_HEADERS, 3, &block);
+        let mut log = RelayLog::default();
+        let mut st = open_session(300);
+        for c in [&[1u8; 40][..], &[2; 900], &[3; 30]] {
+            feed(&mut st, &mut log, c);
+        }
+        send_request(&mut st, 300);
+        on_release(&mut st, 1, 2).unwrap();
+        pump(&sh, &tx, &mut st, &log, &mut w).await.unwrap();
+        prove(&app, &sh, &tx, &mut st, &log, &mut w, "pi_win").await.unwrap();
+        on_ctl(&mut st, "ping_ack").unwrap();
+        client_bytes(&mut st, &record(18)).unwrap();
+        pump(&sh, &tx, &mut st, &log, &mut w).await.unwrap();
+        assert!(records_proof_in_flight(&st));
+        feed(&mut st, &mut log, &head);
+        texts(&mut rx);
+        let msg: ClientMsg = serde_json::from_value(
+            serde_json::json!({"type":"disclose_head","n":1,"record":3,"r":hex::encode(&head),"key_updates":0,"epoch_start":0}),
+        )
+        .unwrap();
+        handle_control(msg, &app, &sh, &tx, &mut st, &mut log, &mut w).await.unwrap();
+        assert!(st.deferred.is_some());
+        // A second PING ACK, queued while the first one's proof runs.
+        on_ctl(&mut st, "ping_ack").unwrap();
+        client_bytes(&mut st, &record(18)).unwrap();
+        prove(&app, &sh, &tx, &mut st, &log, &mut w, "pi_win").await.unwrap();
+        run_deferred(&app, &sh, &tx, &mut st, &mut log, &mut w).await.unwrap();
+        assert!(st.deferred.is_some(), "still deferred while the second PING ACK is proven");
+        assert!(records_proof_in_flight(&st), "a batch for the second PING ACK started");
+        let m = texts(&mut rx);
+        assert_eq!(m.iter().map(|x| x["type"].as_str().unwrap()).collect::<Vec<_>>(), vec!["zk_params"]);
+        assert_eq!(m[0]["purpose"], "records");
+        prove(&app, &sh, &tx, &mut st, &log, &mut w, "pi_win").await.unwrap();
+        run_deferred(&app, &sh, &tx, &mut st, &mut log, &mut w).await.unwrap();
+        assert!(st.deferred.is_none());
+        let m = texts(&mut rx);
+        assert_eq!(m.iter().map(|x| x["type"].as_str().unwrap()).collect::<Vec<_>>(), vec!["attestation", "zk_params"]);
+        assert_eq!(m[1]["purpose"], "error_head");
+    }
+
+    #[tokio::test]
     async fn error_head_disclosure() {
         let app = app_state(false);
         let (sh, _ev) = shared(&app);
@@ -3418,6 +3493,29 @@ mod tests {
         let err = on_disclose_reset(&app, &sh, &tx, &mut st, &log, 1, 2, &hex::encode(&rst), 0, 0).unwrap_err();
         assert!(err.to_string().contains("a reset that arrived before request 1 was accepted"), "{err}");
         assert!(texts(&mut rx).is_empty(), "reset: nothing attested");
+    }
+
+    #[tokio::test]
+    async fn a_reset_before_the_first_record_written_refuses_nothing() {
+        // RST_STREAM(REFUSED_STREAM) on the request's stream after
+        // request_ok but before any record of the request reached the
+        // provider: a reset of an idle stream, not a refusal of the request.
+        let app = app_state(true);
+        let (sh, _ev) = shared(&app);
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (mut w, _up) = upstream().await;
+        let (mut st, mut log) = before_request(&app);
+        accept_first(&app, &tx, &mut st);
+        let rst = rst_frame(3, 7);
+        feed(&mut st, &mut log, &rst); // record 2, after request_ok
+        send_accepted(&mut st);
+        on_release(&mut st, 1, 1).unwrap();
+        pump(&sh, &tx, &mut st, &log, &mut w).await.unwrap();
+        prove(&app, &sh, &tx, &mut st, &log, &mut w, "pi_win").await.unwrap();
+        texts(&mut rx);
+        let err = on_disclose_reset(&app, &sh, &tx, &mut st, &log, 1, 2, &hex::encode(&rst), 0, 0).unwrap_err();
+        assert!(err.to_string().contains("before any record of request 1 was written"), "{err}");
+        assert!(texts(&mut rx).is_empty(), "nothing attested");
     }
 
     /// The graceful shutdown of RFC 9113 §6.8: GOAWAY(2^31-1) first, then

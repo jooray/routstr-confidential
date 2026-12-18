@@ -641,7 +641,10 @@ like any other: after `body_released`, the whole reservation. C therefore proves
   the request's first record was written up to the refusal is in R. The walk admits nothing on the
   request's stream but WINDOW_UPDATE and the refusal itself: no response HEADERS, no DATA, no trailers.
   A provider that answered the request, even with one byte, has a frame on the stream before any later
-  reset, and that frame stops the walk.
+  reset, and that frame stops the walk. The `RST_STREAM` form counts only when the record holding its
+  last byte is `S_k` or later: a reset that arrived earlier, even after `request_ok`, is the reset of a
+  stream the provider had not seen (RFC 9113 §5.1), which it may still answer once the request comes, so
+  it refuses nothing (`error`; the request is then settled by its answer or abandoned).
 - **Before any record of the request was written** (`S_k` unset: C saw the refusal before it released
   anything, or the proofs of its records were still running), only the GOAWAY form counts (a provider
   cannot reset a stream it never saw), `i` is any record N still holds, and N fixes the request's
@@ -1757,7 +1760,7 @@ connection began (handshake flight included).
   and 8 records. N checks, in order: a request `n` in flight with no disclosure yet; no π_WIN of client
   records running (unproven records of the request may wait: none of them is written any more); `r` walks
   as §5.4 says, ending exactly with `RST_STREAM(REFUSED_STREAM)` on the request's stream (only once a
-  record of the request was written) or GOAWAY(`NO_ERROR`, last-stream-id < stream); `i ≤ S_k` when `S_k`
+  record of the request was written, and only in server record `S_k` or later) or GOAWAY(`NO_ERROR`, last-stream-id < stream); `i ≤ S_k` when `S_k`
   is set, else any record N holds; a GOAWAY whose last record arrived before the request's first record was
   written (always so when `S_k` is unset) arrived within the GOAWAY window
   (§5.4.1: less than `min(30 s, h2.idle_secs / 4)` after `request_ok`, and under `h2.idle_secs` after N's last write
@@ -1781,6 +1784,10 @@ connection began (handshake flight included).
   anything else: no record of the batch that proof covered, no next batch and no `body_released` goes out
   ahead of it. A refusal or an error head of a request written in part thus stops its remaining records,
   as when it arrives with no proof running (one waiting disclosure at a time; a second one is refused).
+  An `accept` or `disclose_head` needs every client record proven: when that proof's result leaves
+  records queued unproven (a control record C sent meanwhile, such as a PING ACK the provider asked
+  for), S starts their π_WIN first and keeps the disclosure waiting; it writes them only after it.
+  C waits for its own records' proofs before it sends `accept`, as before `disclose_head`.
 
 **Framing `"1.1"`.** The provider closes the connection after its response. N then sends the `attestation`
 on its own. After it:
@@ -2191,3 +2198,4 @@ is never row 4: that row needs the sidecar's socket to end while the client's is
 | no wire change (2026-11-28), clients: a framing `"1.1"` usage window `R` holds the usage event's line and `data: [DONE]` and nothing before that line; a chunk boundary inside the event's `data: ` leaves no window, and the client discloses nothing (shared vectors `usage-window-vectors.json`, validated by S) | §5.4 |
 | 2026-12-08, from an independent review of the Lean formalization (wire change: `head_written.since_answer_ms`, `request_refused.node_fault`): N counts a connection's first idle time from the provider's first byte, not from `head_written`, so a client holding `release_head` back cannot make the provider's idle close come first (row 5); a provider close while a `request` of C waits for or is in its reservation is not row 5; S handles a disclosure that overtook the client records' π_WIN before writing any further record (a refused request got its records and `body_released` written first); an evicted request with no deposit held keeps the abandon fee (reason `evicted`; the clients' ceiling for `evicted` is the abandon fee); a database failure under a request or its credential check is the node's (row 6); C judges row 6 by `node_fault`; provider requirement H12 (an idle connection whose PINGs go unanswered stays open) | §5.6, §8.2, §12.4, §12.5, §12.8, §12.10 |
 | no wire change (2026-12-07), from the Lean formalization (`formal/`): a provider close of a connection that carried no request is marked `after_client_frames` also when it came less than 10 s after S wrote any record of C (a record with a wrong GCM tag, which π_WIN does not cover, is answered at once), so row 5 releases the deposit only for the provider's own close; H5 also asks the provider to keep a connection open with its SETTINGS unacknowledged (as the clients' spares are); `h2.idle_secs` at least 20 (S, N and the clients refuse less; N offers no `"2"` from such a sidecar offer); a GOAWAY after a late first write is refused from `h2.idle_secs − 5 s`; a GOAWAY counts when received less than `W` after `request_ok`; only a 5xx of the node's own reservation path marks row 6; clients refuse an offer whose abandon fee is below its session fee; provider requirements H8 (no frame after END_STREAM; a raw `\ndata: ` only at an event start) and H9 (only record `i` of a refusal at a frame boundary) made explicit; wording of §5.3.1, §7.1, §8.4, §12.6 aligned with the code | §5.3.1, §5.4, §5.4.1, §5.6, §7.1, §8.1, §8.4, §12.6, §12.9, §12.10 |
+| no wire change (2026-12-18), from a TLA+ model of S's record queue and N's money (`formal/tla/`): a deferred `accept` or `disclose_head` waits for the proof of a control record C queued meanwhile instead of being refused (C waits for its records' proofs before `accept` too); a `RST_STREAM` refuses the request only in server record `S_k` or later; N decides a closing connection's deposit after a settlement that is still writing, never beside it; operator setting `CONFIDENTIAL_PRICE_BASIS` (the offer's rates from the provider's list price) | §5.4, §5.4.1, §12.8 |

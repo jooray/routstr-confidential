@@ -2806,6 +2806,11 @@ async fn run_deferred(
     if h2_session::records_proof_in_flight(st) {
         return Ok(());
     }
+    if matches!(st.deferred, Some(ClientMsg::Accept { .. } | ClientMsg::DiscloseHead { .. }))
+        && h2_session::prove_rest_first(shared, to_client, st)?
+    {
+        return Ok(());
+    }
     let Some(msg) = st.deferred.take() else { return Ok(()) };
     handle_control(msg, app, shared, to_client, st, log, tcp_tx).await?;
     h2_session::pump(shared, to_client, st, log, tcp_tx).await
