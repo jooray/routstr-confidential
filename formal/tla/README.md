@@ -37,7 +37,7 @@ bounds of the config was checked.
 | `H2Records_honest_nowait_fixed` (a client that never waits, sidecar fixed) | no error, exhaustive | 5,710,231 |
 | `H2Records_sloppy`, `_sloppy_small` | `RefusalMeansNoAnswer` violated (finding 4) | |
 | `H2Records_sloppy_small_fixed` (any client, provider that resets idle streams) | no error, exhaustive | 4,105,219 |
-| `H2Records_sloppy_fixed` (the same, one more provider record) | no violation, **not exhaustive** | stopped after more than 100 M |
+| `H2Records_sloppy_fixed` (the same, one more provider record) | no violation, **not exhaustive** | stopped at 194 M |
 | `H2Records_adv` (any client, conforming provider, old sidecar) | no violation, **not exhaustive** | stopped at about 46 M |
 | `NodeMoney` | no error, exhaustive | 5,280 |
 | `NodeMoney_slowdb` | `NoDoubleCharge` violated (finding 2) | |
