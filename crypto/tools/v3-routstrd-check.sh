@@ -69,6 +69,9 @@
 #   fallback     the sidecar's HTTP/2 open is made to fail (its test hook): the
 #                request is served on framing "1.1" on the same node and "2" is
 #                marked bad in routstrd's log
+#   stop         routstrd gets SIGTERM while a streaming answer is under way: the
+#                stream ends with `data: [DONE]`, the node settles the request
+#                from its usage, then routstrd exits
 #   forced-1.1   [http "1.1"] 2 sequential requests, a connection each
 #   armed-1.1    [http "1.1", prewarm on] 3 requests: the 2nd and 3rd are served by
 #                armed connections
@@ -384,6 +387,25 @@ rm -f "$FAIL_FILE"
 end_case fallback
 # The sidecar offers "2" again once its retry time passed.
 sleep 9
+
+# A stop is a drain: the answer under way is finished and settled, not cut and charged.
+begin_case "stop: SIGTERM while a request streams"
+curl -sS -N -m 180 "http://127.0.0.1:$RPORT/v1/chat/completions" -o "$EV/stop.body" \
+  -H 'content-type: application/json' -H 'x-routstr-verify: confidential' -H "authorization: Bearer $CLIENT_A" \
+  -d "{\"model\":\"$MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"Count from 1 to 300, one number per line.\"}],\"max_tokens\":900,\"stream\":true}" \
+  2>> "$EV/curl.err" &
+CURL_PID=$!
+for _ in $(seq 1 600); do
+  [ "$(grep -c '"content":"[^"]' "$EV/stop.body" 2> /dev/null)" -gt 2 ] 2> /dev/null && break
+  kill -0 "$CURL_PID" 2> /dev/null || break
+  sleep 0.05
+done
+AT_STOP="$(wc -c < "$EV/stop.body" | tr -d ' ')"
+DONE_AT_STOP="$(grep -c 'data: \[DONE\]' "$EV/stop.body")"
+stop "$RD_PID"; RD_PID=""
+CURL_RC=0; wait "$CURL_PID" || CURL_RC=$?
+echo "{\"curl\":$CURL_RC,\"bytes_at_stop\":$AT_STOP,\"done_at_stop\":$DONE_AT_STOP,\"bytes\":$(wc -c < "$EV/stop.body" | tr -d ' '),\"done\":$(grep -c 'data: \[DONE\]' "$EV/stop.body")}" | tee "$EV/stop.json"
+end_case stop
 
 # --- the framings forced, cold and armed ----------------------------------------------
 restart_rd '{"http":"1.1","prewarm":{"enabled":false}}'

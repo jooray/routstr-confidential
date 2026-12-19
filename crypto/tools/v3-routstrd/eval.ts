@@ -131,6 +131,17 @@ if (terms.image) {
   verdict("fallback", p, `2 × 200 on "1.1" (${conns(rs)}); "2" marked bad once; the failed open's deposit released`);
 }
 
+// stop: SIGTERM during a streaming answer; the answer ends whole and is settled.
+{
+  const p: string[] = [];
+  const r = JSON.parse(lines("stop.json")[0] ?? "{}");
+  const settled = msg(nodeLog("stop"), "confidential ws: settled");
+  if (!(r.bytes_at_stop > 0) || r.done_at_stop !== 0) p.push(`the stop did not hit a running stream (${r.bytes_at_stop} bytes, ${r.done_at_stop} [DONE])`);
+  if (r.curl !== 0 || r.done !== 1) p.push(`the stream was cut: curl ${r.curl}, ${r.done} [DONE]`);
+  if (settled.length !== 1) p.push(`node: ${settled.length} settled`);
+  verdict("stop", p, `stopped at ${r.bytes_at_stop} bytes, the stream ended whole at ${r.bytes}; node settled ${settled[0]?.cost_msats} msat`);
+}
+
 // forced 1.1: a connection each.
 {
   const p: string[] = [];

@@ -1165,8 +1165,11 @@ connection), bound to the credential only.
 
 - Framing `"1.1"`: as v2's armed sessions, minus the model, `max_tokens` and body-length binding and minus
   the full-context reservation.
-- Framing `"2"`: the client MAY keep one armed connection per pool key while there is traffic and every
-  open connection is busy, so that a burst does not wait for a 2PC.
+- Framing `"2"`: the client MAY keep one armed connection per pool key whose requests overlapped
+  recently, while every open connection is busy, so that the next burst does not wait for a 2PC. A client
+  that sends one request at a time should arm none: its open connection serves the next request, and each
+  spare that is never used costs the deposit. (The browser library may also arm one while the key has no
+  open connection.)
 - A full node may close an armed connection older than its minimum age for a newer setup (§8.4; `closed`
   `evicted`, `"unused": true`; its deposit charged). The client then arms no connection for that node for
   10 minutes (SDK and browser library: `NODE_FULL_MS`), so it does not re-arm into a full node.
