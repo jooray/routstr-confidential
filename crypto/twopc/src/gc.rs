@@ -91,7 +91,7 @@ pub mod gf64 {
 /// multiplier of the high half (16..24) and of the low half (24..32), both
 /// little-endian.
 fn parse_params(p: &[u8; 32]) -> (AesEncryptor, gf64::UMap) {
-    let key = Block::new(p[..16].try_into().expect("16 bytes"));
+    let key: [u8; 16] = p[..16].try_into().expect("16 bytes");
     let a = u64::from_le_bytes(p[16..24].try_into().expect("8 bytes"));
     let b = u64::from_le_bytes(p[24..32].try_into().expect("8 bytes"));
     (AesEncryptor::new(key), gf64::UMap::new(a, b))
@@ -115,15 +115,15 @@ impl HashG {
     #[inline]
     pub fn h(&self, x: u128, tau: u64) -> u128 {
         let y = x ^ self.u.at(tau);
-        u(self.aes.encrypt_block(blk(y))) ^ gf64::sigma(y)
+        enc(&self.aes, y) ^ gf64::sigma(y)
     }
 
     #[inline]
     pub fn h_many<const N: usize>(&self, x: [u128; N], tau: [u64; N]) -> [u128; N] {
         let y: [u128; N] = core::array::from_fn(|i| x[i] ^ self.u.at(tau[i]));
-        let mut b = y.map(blk);
+        let mut b = y.map(u128::to_le_bytes);
         self.aes.encrypt_many_blocks(&mut b);
-        core::array::from_fn(|i| u(b[i]) ^ gf64::sigma(y[i]))
+        core::array::from_fn(|i| u128::from_le_bytes(b[i]) ^ gf64::sigma(y[i]))
     }
 }
 
@@ -159,7 +159,7 @@ impl<'a> RowHash<'a> {
     pub fn row(&self, x: Block, stage: usize, idx: usize) -> u64 {
         let t = Self::tau(stage, idx);
         let w = self.hg.h(u(x), ROW_TWEAK | t) ^ self.u.at(t);
-        u(self.aes.encrypt_block(blk(w))) as u64
+        enc(&self.aes, w) as u64
     }
 
     /// The row hashes of both labels of a wire (N).
@@ -168,9 +168,9 @@ impl<'a> RowHash<'a> {
         let t = Self::tau(stage, idx);
         let h = self.hg.h_many([u(x[0]), u(x[1])], [ROW_TWEAK | t; 2]);
         let ut = self.u.at(t);
-        let mut b = [blk(h[0] ^ ut), blk(h[1] ^ ut)];
+        let mut b = [(h[0] ^ ut).to_le_bytes(), (h[1] ^ ut).to_le_bytes()];
         self.aes.encrypt_many_blocks(&mut b);
-        [u(b[0]) as u64, u(b[1]) as u64]
+        [u128::from_le_bytes(b[0]) as u64, u128::from_le_bytes(b[1]) as u64]
     }
 
     /// Test vectors: the intermediate values of [`RowHash::row`].
@@ -179,7 +179,7 @@ impl<'a> RowHash<'a> {
         let t = Self::tau(stage, idx);
         let inner = self.hg.h(u(x), ROW_TWEAK | t);
         let ut = self.u.at(t);
-        let out = u(self.aes.encrypt_block(blk(inner ^ ut)));
+        let out = enc(&self.aes, inner ^ ut);
         (inner, ut, inner ^ ut, out)
     }
 }
@@ -198,6 +198,14 @@ fn m64(bit: bool) -> u64 {
 #[inline]
 fn m128(bit: bool) -> u128 {
     (bit as u128).wrapping_neg()
+}
+
+/// AES of one block given as a little-endian `u128`.
+#[inline]
+fn enc(aes: &AesEncryptor, x: u128) -> u128 {
+    let mut b = x.to_le_bytes();
+    aes.encrypt_block(&mut b);
+    u128::from_le_bytes(b)
 }
 
 #[inline]

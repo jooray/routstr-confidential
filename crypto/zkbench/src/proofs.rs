@@ -21,7 +21,6 @@ use crate::transport::Counters;
 
 pub(crate) fn ferret_config() -> ferret::FerretConfig {
     ferret::FerretConfig::builder()
-        .lpn_type(ferret::LpnType::Regular)
         .build()
         .expect("valid ferret config")
 }

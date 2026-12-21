@@ -241,26 +241,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "bytemuck"
-version = "1.25.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "95832e849adfb21180ccb6826a99da14e5d266ae5c2e668e1602cf234f153797"
-dependencies = [
- "bytemuck_derive",
-]
-
-[[package]]
-name = "bytemuck_derive"
-version = "1.12.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6a1f896587b6f2c069c73d2f0913e2d590c3990285cd2f0b6aa02b786b4c679c"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.6",
-]
-
-[[package]]
 name = "bytes"
 version = "1.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -311,19 +291,18 @@ version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e8cf2a2c93cd704877c0858356ed03480ff301ee950b43f1cbe4573b088bfa6c"
 dependencies = [
- "block-buffer 0.12.1",
  "crypto-common 0.2.2",
  "inout 0.2.2",
 ]
 
 [[package]]
 name = "clmul"
-version = "0.1.0-alpha.6"
-source = "git+https://github.com/jooray/mpz2?rev=eba78e02cb237cf1501ff0d8a492ef5fc849e135#eba78e02cb237cf1501ff0d8a492ef5fc849e135"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/jooray/mpz2?rev=339289f0d8e0123cd2925619a3bc4b55c73ce108#339289f0d8e0123cd2925619a3bc4b55c73ce108"
 dependencies = [
- "bytemuck",
  "cfg-if",
  "cpufeatures 0.3.1",
+ "zerocopy",
 ]
 
 [[package]]
@@ -375,15 +354,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5ca28b0ae3115b884660db4118d803791fd6756b6e88f39c0f3f7859060d7566"
 dependencies = [
  "libc",
-]
-
-[[package]]
-name = "crossbeam-channel"
-version = "0.5.17"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "98b0cc327b5bc766e7fda9c9260cc0fa81b43a8e240440422dff70788e3f9ef1"
-dependencies = [
- "crossbeam-utils",
 ]
 
 [[package]]
@@ -454,15 +424,6 @@ checksum = "ce6e4c961d6cd6c9a86db418387425e8bdeaf05b3c8bc1411e6dca4c252f1453"
 dependencies = [
  "hybrid-array",
  "rand_core 0.10.1",
-]
-
-[[package]]
-name = "ctr"
-version = "0.10.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "baaca1c4b237092596f64d571e9db6ce4109c4ef9742e27590f1709594461f21"
-dependencies = [
- "cipher 0.5.2",
 ]
 
 [[package]]
@@ -730,25 +691,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "enum-try-as-inner"
-version = "0.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0c448fc2753338b04aa344ead5a6bdda26f2df2dcd85b65c86dd15b16819369e"
-dependencies = [
- "heck",
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
 name = "errno"
 version = "0.3.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -950,12 +899,6 @@ dependencies = [
  "rand_core 0.6.4",
  "subtle",
 ]
-
-[[package]]
-name = "heck"
-version = "0.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "95505c38b4572b2d910cecb0281560f54b440a19336cbbcb27bf6ce6adc6f5a8"
 
 [[package]]
 name = "hex"
@@ -1169,8 +1112,8 @@ checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
 
 [[package]]
 name = "matrix-transpose"
-version = "0.1.0-alpha.6"
-source = "git+https://github.com/jooray/mpz2?rev=eba78e02cb237cf1501ff0d8a492ef5fc849e135#eba78e02cb237cf1501ff0d8a492ef5fc849e135"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/jooray/mpz2?rev=339289f0d8e0123cd2925619a3bc4b55c73ce108#339289f0d8e0123cd2925619a3bc4b55c73ce108"
 dependencies = [
  "thiserror",
 ]
@@ -1200,8 +1143,8 @@ dependencies = [
 
 [[package]]
 name = "mpz-circuits"
-version = "0.1.0-alpha.6"
-source = "git+https://github.com/jooray/mpz2?rev=eba78e02cb237cf1501ff0d8a492ef5fc849e135#eba78e02cb237cf1501ff0d8a492ef5fc849e135"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/jooray/mpz2?rev=339289f0d8e0123cd2925619a3bc4b55c73ce108#339289f0d8e0123cd2925619a3bc4b55c73ce108"
 dependencies = [
  "mpz-circuits-core",
  "mpz-circuits-data",
@@ -1209,8 +1152,8 @@ dependencies = [
 
 [[package]]
 name = "mpz-circuits-core"
-version = "0.1.0-alpha.6"
-source = "git+https://github.com/jooray/mpz2?rev=eba78e02cb237cf1501ff0d8a492ef5fc849e135#eba78e02cb237cf1501ff0d8a492ef5fc849e135"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/jooray/mpz2?rev=339289f0d8e0123cd2925619a3bc4b55c73ce108#339289f0d8e0123cd2925619a3bc4b55c73ce108"
 dependencies = [
  "bincode",
  "itybity 0.3.3",
@@ -1224,8 +1167,8 @@ dependencies = [
 
 [[package]]
 name = "mpz-circuits-data"
-version = "0.1.0-alpha.6"
-source = "git+https://github.com/jooray/mpz2?rev=eba78e02cb237cf1501ff0d8a492ef5fc849e135#eba78e02cb237cf1501ff0d8a492ef5fc849e135"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/jooray/mpz2?rev=339289f0d8e0123cd2925619a3bc4b55c73ce108#339289f0d8e0123cd2925619a3bc4b55c73ce108"
 dependencies = [
  "bincode",
  "mpz-circuits-core",
@@ -1233,39 +1176,25 @@ dependencies = [
 ]
 
 [[package]]
-name = "mpz-cointoss"
-version = "0.1.0-alpha.6"
-source = "git+https://github.com/jooray/mpz2?rev=eba78e02cb237cf1501ff0d8a492ef5fc849e135#eba78e02cb237cf1501ff0d8a492ef5fc849e135"
-dependencies = [
- "futures",
- "mpz-cointoss-core",
- "mpz-common",
- "mpz-core",
- "serio",
- "thiserror",
-]
-
-[[package]]
 name = "mpz-cointoss-core"
-version = "0.1.0-alpha.6"
-source = "git+https://github.com/jooray/mpz2?rev=eba78e02cb237cf1501ff0d8a492ef5fc849e135#eba78e02cb237cf1501ff0d8a492ef5fc849e135"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/jooray/mpz2?rev=339289f0d8e0123cd2925619a3bc4b55c73ce108#339289f0d8e0123cd2925619a3bc4b55c73ce108"
 dependencies = [
  "mpz-core",
  "opaque-debug",
+ "rand 0.10.3",
  "serde",
  "thiserror",
 ]
 
 [[package]]
 name = "mpz-common"
-version = "0.1.0-alpha.6"
-source = "git+https://github.com/jooray/mpz2?rev=eba78e02cb237cf1501ff0d8a492ef5fc849e135#eba78e02cb237cf1501ff0d8a492ef5fc849e135"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/jooray/mpz2?rev=339289f0d8e0123cd2925619a3bc4b55c73ce108#339289f0d8e0123cd2925619a3bc4b55c73ce108"
 dependencies = [
  "async-task",
  "async-trait",
  "bytes",
- "cfg-if",
- "crossbeam-channel",
  "crossbeam-deque",
  "crossbeam-utils",
  "futures",
@@ -1280,14 +1209,13 @@ dependencies = [
 
 [[package]]
 name = "mpz-core"
-version = "0.1.0-alpha.6"
-source = "git+https://github.com/jooray/mpz2?rev=eba78e02cb237cf1501ff0d8a492ef5fc849e135#eba78e02cb237cf1501ff0d8a492ef5fc849e135"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/jooray/mpz2?rev=339289f0d8e0123cd2925619a3bc4b55c73ce108#339289f0d8e0123cd2925619a3bc4b55c73ce108"
 dependencies = [
  "aes 0.9.3",
  "bcs",
  "bitvec",
  "blake3",
- "bytemuck",
  "cfg-if",
  "cipher 0.5.2",
  "clmul",
@@ -1296,18 +1224,19 @@ dependencies = [
  "once_cell",
  "opaque-debug",
  "rand 0.10.3",
- "rand_chacha 0.10.0",
  "rand_core 0.10.1",
  "rayon",
  "serde",
  "thiserror",
+ "zerocopy",
 ]
 
 [[package]]
 name = "mpz-fields"
-version = "0.1.0-alpha.6"
-source = "git+https://github.com/jooray/mpz2?rev=eba78e02cb237cf1501ff0d8a492ef5fc849e135#eba78e02cb237cf1501ff0d8a492ef5fc849e135"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/jooray/mpz2?rev=339289f0d8e0123cd2925619a3bc4b55c73ce108#339289f0d8e0123cd2925619a3bc4b55c73ce108"
 dependencies = [
+ "cpufeatures 0.3.1",
  "crypto-bigint 0.7.5",
  "hybrid-array",
  "itybity 0.3.3",
@@ -1322,8 +1251,8 @@ dependencies = [
 
 [[package]]
 name = "mpz-hash"
-version = "0.1.0-alpha.6"
-source = "git+https://github.com/jooray/mpz2?rev=eba78e02cb237cf1501ff0d8a492ef5fc849e135#eba78e02cb237cf1501ff0d8a492ef5fc849e135"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/jooray/mpz2?rev=339289f0d8e0123cd2925619a3bc4b55c73ce108#339289f0d8e0123cd2925619a3bc4b55c73ce108"
 dependencies = [
  "itybity 0.3.3",
  "mpz-circuits",
@@ -1334,8 +1263,8 @@ dependencies = [
 
 [[package]]
 name = "mpz-memory-core"
-version = "0.1.0-alpha.6"
-source = "git+https://github.com/jooray/mpz2?rev=eba78e02cb237cf1501ff0d8a492ef5fc849e135#eba78e02cb237cf1501ff0d8a492ef5fc849e135"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/jooray/mpz2?rev=339289f0d8e0123cd2925619a3bc4b55c73ce108#339289f0d8e0123cd2925619a3bc4b55c73ce108"
 dependencies = [
  "blake3",
  "futures",
@@ -1349,8 +1278,8 @@ dependencies = [
 
 [[package]]
 name = "mpz-ole"
-version = "0.1.0-alpha.6"
-source = "git+https://github.com/jooray/mpz2?rev=eba78e02cb237cf1501ff0d8a492ef5fc849e135#eba78e02cb237cf1501ff0d8a492ef5fc849e135"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/jooray/mpz2?rev=339289f0d8e0123cd2925619a3bc4b55c73ce108#339289f0d8e0123cd2925619a3bc4b55c73ce108"
 dependencies = [
  "async-trait",
  "futures",
@@ -1367,8 +1296,8 @@ dependencies = [
 
 [[package]]
 name = "mpz-ole-core"
-version = "0.1.0-alpha.6"
-source = "git+https://github.com/jooray/mpz2?rev=eba78e02cb237cf1501ff0d8a492ef5fc849e135#eba78e02cb237cf1501ff0d8a492ef5fc849e135"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/jooray/mpz2?rev=339289f0d8e0123cd2925619a3bc4b55c73ce108#339289f0d8e0123cd2925619a3bc4b55c73ce108"
 dependencies = [
  "hybrid-array",
  "mpz-common",
@@ -1382,15 +1311,13 @@ dependencies = [
 
 [[package]]
 name = "mpz-ot"
-version = "0.1.0-alpha.6"
-source = "git+https://github.com/jooray/mpz2?rev=eba78e02cb237cf1501ff0d8a492ef5fc849e135#eba78e02cb237cf1501ff0d8a492ef5fc849e135"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/jooray/mpz2?rev=339289f0d8e0123cd2925619a3bc4b55c73ce108#339289f0d8e0123cd2925619a3bc4b55c73ce108"
 dependencies = [
  "async-trait",
  "cfg-if",
- "enum-try-as-inner",
  "futures",
  "itybity 0.3.3",
- "mpz-cointoss",
  "mpz-common",
  "mpz-core",
  "mpz-ot-core",
@@ -1406,24 +1333,23 @@ dependencies = [
 
 [[package]]
 name = "mpz-ot-core"
-version = "0.1.0-alpha.6"
-source = "git+https://github.com/jooray/mpz2?rev=eba78e02cb237cf1501ff0d8a492ef5fc849e135#eba78e02cb237cf1501ff0d8a492ef5fc849e135"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/jooray/mpz2?rev=339289f0d8e0123cd2925619a3bc4b55c73ce108#339289f0d8e0123cd2925619a3bc4b55c73ce108"
 dependencies = [
  "aes 0.9.3",
  "blake3",
- "bytemuck",
  "cfg-if",
  "cipher 0.5.2",
  "clmul",
- "ctr",
  "curve25519-dalek 5.0.0",
  "derive_builder",
- "enum-try-as-inner",
  "futures",
  "itybity 0.3.3",
  "matrix-transpose",
+ "mpz-cointoss-core",
  "mpz-common",
  "mpz-core",
+ "mpz-fields",
  "opaque-debug",
  "rand 0.10.3",
  "rand_chacha 0.10.0",
@@ -1437,8 +1363,8 @@ dependencies = [
 
 [[package]]
 name = "mpz-share-conversion"
-version = "0.1.0-alpha.6"
-source = "git+https://github.com/jooray/mpz2?rev=eba78e02cb237cf1501ff0d8a492ef5fc849e135#eba78e02cb237cf1501ff0d8a492ef5fc849e135"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/jooray/mpz2?rev=339289f0d8e0123cd2925619a3bc4b55c73ce108#339289f0d8e0123cd2925619a3bc4b55c73ce108"
 dependencies = [
  "async-trait",
  "mpz-common",
@@ -1453,8 +1379,8 @@ dependencies = [
 
 [[package]]
 name = "mpz-share-conversion-core"
-version = "0.1.0-alpha.6"
-source = "git+https://github.com/jooray/mpz2?rev=eba78e02cb237cf1501ff0d8a492ef5fc849e135#eba78e02cb237cf1501ff0d8a492ef5fc849e135"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/jooray/mpz2?rev=339289f0d8e0123cd2925619a3bc4b55c73ce108#339289f0d8e0123cd2925619a3bc4b55c73ce108"
 dependencies = [
  "mpz-common",
  "mpz-core",
@@ -1467,8 +1393,8 @@ dependencies = [
 
 [[package]]
 name = "mpz-vm-core"
-version = "0.1.0-alpha.6"
-source = "git+https://github.com/jooray/mpz2?rev=eba78e02cb237cf1501ff0d8a492ef5fc849e135#eba78e02cb237cf1501ff0d8a492ef5fc849e135"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/jooray/mpz2?rev=339289f0d8e0123cd2925619a3bc4b55c73ce108#339289f0d8e0123cd2925619a3bc4b55c73ce108"
 dependencies = [
  "async-trait",
  "futures",
@@ -1480,8 +1406,8 @@ dependencies = [
 
 [[package]]
 name = "mpz-zk"
-version = "0.1.0-alpha.6"
-source = "git+https://github.com/jooray/mpz2?rev=eba78e02cb237cf1501ff0d8a492ef5fc849e135#eba78e02cb237cf1501ff0d8a492ef5fc849e135"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/jooray/mpz2?rev=339289f0d8e0123cd2925619a3bc4b55c73ce108#339289f0d8e0123cd2925619a3bc4b55c73ce108"
 dependencies = [
  "async-trait",
  "blake3",
@@ -1498,8 +1424,8 @@ dependencies = [
 
 [[package]]
 name = "mpz-zk-core"
-version = "0.1.0-alpha.6"
-source = "git+https://github.com/jooray/mpz2?rev=eba78e02cb237cf1501ff0d8a492ef5fc849e135#eba78e02cb237cf1501ff0d8a492ef5fc849e135"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/jooray/mpz2?rev=339289f0d8e0123cd2925619a3bc4b55c73ce108#339289f0d8e0123cd2925619a3bc4b55c73ce108"
 dependencies = [
  "blake3",
  "cfg-if",
@@ -1507,7 +1433,6 @@ dependencies = [
  "mpz-circuits",
  "mpz-core",
  "mpz-memory-core",
- "mpz-vm-core",
  "rand_chacha 0.10.0",
  "rangeset",
  "rayon",
@@ -1736,8 +1661,7 @@ checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
 [[package]]
 name = "rangeset"
 version = "0.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6b18f9905582a6a9bbd5ae3106aea9a2a73edb452b30ac844f93f5a5f0eda217"
+source = "git+https://github.com/tlsnotary/tlsn-utils?rev=16f2cf5795af04bfad26f716910c321d270eddc4#16f2cf5795af04bfad26f716910c321d270eddc4"
 dependencies = [
  "serde",
 ]

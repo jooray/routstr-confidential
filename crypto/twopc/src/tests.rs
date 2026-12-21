@@ -1016,11 +1016,13 @@ fn vectors() -> serde_json::Value {
         let u1 = u64::from_le_bytes(hp[16..24].try_into().unwrap());
         let u2 = u64::from_le_bytes(hp[24..32].try_into().unwrap());
         let um = gc::gf64::UMap::new(u1, u2);
-        let aes = mpz_core::aes::AesEncryptor::new(Block::new(hp[..16].try_into().unwrap()));
+        let aes = mpz_core::aes::AesEncryptor::new(hp[..16].try_into().unwrap());
         for (gid, slot) in [(0u64, 0u64), (5, 1), (479_021, 2)] {
             let tau = 3 * gid + slot;
             let y = X ^ um.at(tau);
-            let out = aes.encrypt_block(bu(y));
+            let mut out = bu(y).to_bytes();
+            aes.encrypt_block(&mut out);
+            let out = Block::new(out);
             let h = hg.h(X, tau);
             assert_eq!(h, ub(out) ^ gc::gf64::sigma(y));
             hg_cases.push(json!({
@@ -1230,9 +1232,11 @@ fn hash_g_and_row_hash_vectors() {
     let hg = gc::HashG::new(&hp1);
     let h = hg.h(X, 0);
     assert_eq!(h, 0x4db48ee174ffe499ec7c0a0ee1985afe);
-    let aes = mpz_core::aes::AesEncryptor::new(Block::new(hp1[..16].try_into().unwrap()));
+    let aes = mpz_core::aes::AesEncryptor::new(hp1[..16].try_into().unwrap());
     assert_eq!(hex::encode(bu(X).to_bytes()), "ffeeddccbbaa99887766554433221100");
-    assert_eq!(hex::encode(aes.encrypt_block(bu(X)).to_bytes()), "1b872378795f4ffd772855fc87ca964d");
+    let mut out = bu(X).to_bytes();
+    aes.encrypt_block(&mut out);
+    assert_eq!(hex::encode(out), "1b872378795f4ffd772855fc87ca964d");
     let um = gc::gf64::UMap::new(0x0123456789abcdef, 0x0f1e2d3c4b5a6978);
     assert_eq!(um.at(16), 0x123456789abcdef0f1e2d3c4b5a69780);
     assert_eq!(hg.h(X, 16), 0x89714516773290286fb8dfff75afba7d);

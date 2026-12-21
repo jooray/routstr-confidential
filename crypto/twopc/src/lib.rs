@@ -922,7 +922,6 @@ fn perr<E: std::fmt::Display>(what: &'static str) -> impl FnOnce(E) -> Error {
 
 fn fcfg() -> ferret::FerretConfig {
     ferret::FerretConfig::builder()
-        .lpn_type(ferret::LpnType::Regular)
         .build()
         .expect("ferret config")
 }
