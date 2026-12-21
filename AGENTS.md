@@ -34,6 +34,9 @@ The upstream PRs carry protocol v3 (published 2026-11-12): core
 [#155](https://github.com/Routstr/routstrd/pull/155), from the fork branches
 above. routstrd's CI (`validate`) stays
 red until an SDK with the transport is on npm: it installs the published SDK.
+With upstream's SDK pin merged, the only errors are the two confidential
+exports; any other `error TS` there is a real problem (see "Keeping the PR
+branches current", step 5).
 The v2 code is archived on `confidential-v2` in the three forks. The v1 PRs (core #824, SDK
 #90, routstrd #137) are closed; their branches
 (`confidential-upstream` in core and SDK) are frozen with an "unmaintained"
@@ -361,11 +364,46 @@ block (`routstrd/docs/confidential-upstream.md`). Run it with Bun and send
   - `routstrd`: `bun test`
 - Under a sandbox, some routstrd tests fail the same way on `origin/main`
   (subprocess and network tests).
-- After a rebase on upstream, run all the unit tests and a live connection (the
+- After merging upstream (see "Keeping the PR branches current" below), run all
+  the unit tests and a live connection (the
   reference driver and the SDK's `fetchConfidential`). Upstream changes can break
   this code without a conflict: `_get_pricing_rates` gained a return value,
   `usable_price_entry` read the resulting error as "unpriced", and the offer had
   no models.
+
+## Keeping the PR branches current
+
+The three PR branches are kept current by **merging** `origin/main` into the
+local `confidential-v3` branch and pushing it **fast-forward** to the fork
+branch named in "Layout" (core and SDK: `confidential-2pc`; routstrd:
+`confidential-upstream`). Never rebase them and never force-push: the PRs
+carry review comments pinned to their commits, and a maintainer has pushed his
+own commits to the routstrd branch.
+
+1. Order: core, then SDK, then routstrd (routstrd bundles the SDK).
+2. In each checkout: `git fetch origin fork`, check that local `confidential-v3`
+   equals the fork branch (`git rev-list --left-right --count
+   confidential-v3...fork/<branch>` is `0 0`; if the fork is ahead, someone else
+   pushed: merge it first, never drop it), tag
+   `backup/confidential-v3-pre-merge-<date>`, then `git merge --no-ff origin/main`.
+3. Read every upstream commit that touches a file our branch changed, and reason
+   about the combined behaviour, money paths first (reservation, settlement,
+   refunds, rounding). A clean merge proves nothing (see the note above).
+4. Gates: core `ruff check .`, `mypy .`, `pytest` (the whole suite, as CI runs
+   it); SDK `npx tsc --noEmit`, `npx vitest run`, `bun test tests/bun`,
+   `npm run build`; routstrd `bun run lint`, `bun test`, `bun run build` and a
+   `start`/`daemon` run of the bundle. Compare failures to a run on
+   `origin/main`. Then the node gate and a live connection.
+5. routstrd: take upstream's `@routstr/sdk` pin and let `bun install` write
+   `bun.lock` (never hand-edit it). Its CI installs the **published** SDK, so
+   `validate` fails as long as the pin lacks an export our branch uses: with
+   upstream's pin current, the only errors left are the confidential exports
+   (`closeConfidentialConnections`, `drainConfidentialConnections`) that need an
+   SDK release containing #112. Reproduce CI with `bun install
+   --frozen-lockfile && bun run lint` in a scratch worktree (not here: it
+   replaces the `node_modules/@routstr/sdk` symlink).
+6. `git push fork confidential-v3:<branch>` (fast-forward only). Rebuilding the
+   production node is a separate step (`routstr.md` in server-documentation).
 
 ## Protocol v3: state (2026-11-12)
 
