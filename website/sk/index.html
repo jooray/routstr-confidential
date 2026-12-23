@@ -3,8 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Routstr Confidential: AI inferencia, ktorú Routstr node nevie čítať</title>
-<meta name="description" content="Routstr node obslúži požiadavku na LLM bez toho, aby videl prompt alebo odpoveď, a vy nikdy nedostanete jeho API kľúč poskytovateľa. Dvojstranný výpočet TLS kľúčov, zero-knowledge dôkazy, bez dôveryhodného hardvéru.">
+<title>Routstr Confidential: AI inferencia, ktorú uzol Routstr nevie prečítať</title>
+<meta name="description" content="Uzol Routstr vybaví požiadavku na LLM bez toho, aby videl prompt alebo odpoveď, a vy nikdy nedostanete jeho API kľúč k poskytovateľovi. Dvojstranný výpočet TLS kľúčov, dôkazy s nulovou znalosťou, bez dôveryhodného hardvéru.">
+<meta name="theme-color" content="#071b38">
 <link rel="canonical" href="https://cypherpunk.today/routstr-confidential/sk/">
 <link rel="alternate" hreflang="en" href="https://cypherpunk.today/routstr-confidential/">
 <link rel="alternate" hreflang="sk" href="https://cypherpunk.today/routstr-confidential/sk/">
@@ -13,53 +14,110 @@
 <link rel="alternate" hreflang="es" href="https://cypherpunk.today/routstr-confidential/es/">
 <link rel="alternate" hreflang="x-default" href="https://cypherpunk.today/routstr-confidential/">
 <meta property="og:type" content="website">
-<meta property="og:title" content="Routstr Confidential: AI inferencia, ktorú Routstr node nevie čítať">
-<meta property="og:description" content="Routstr node obslúži požiadavku na LLM bez toho, aby videl prompt alebo odpoveď, a vy nikdy nedostanete jeho API kľúč poskytovateľa. Dvojstranný výpočet TLS kľúčov, zero-knowledge dôkazy, bez dôveryhodného hardvéru.">
+<meta property="og:site_name" content="Routstr Confidential">
+<meta property="og:title" content="Routstr Confidential: AI inferencia, ktorú uzol Routstr nevie prečítať">
+<meta property="og:description" content="Uzol Routstr vybaví požiadavku na LLM bez toho, aby videl prompt alebo odpoveď, a vy nikdy nedostanete jeho API kľúč k poskytovateľovi. Dvojstranný výpočet TLS kľúčov, dôkazy s nulovou znalosťou, bez dôveryhodného hardvéru.">
 <meta property="og:url" content="https://cypherpunk.today/routstr-confidential/sk/">
-<meta property="og:image" content="https://cypherpunk.today/routstr-confidential/img/og.jpg">
+<meta property="og:image" content="https://cypherpunk.today/routstr-confidential/img/og-sk.jpg?v=6b979ecb">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Uzol Routstr môže vybaviť váš prompt bez toho, aby ho videl.">
 <meta property="og:locale" content="sk_SK">
+<meta property="og:locale:alternate" content="en_US">
+<meta property="og:locale:alternate" content="cs_CZ">
+<meta property="og:locale:alternate" content="de_DE">
+<meta property="og:locale:alternate" content="es_ES">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Routstr Confidential: AI inferencia, ktorú Routstr node nevie čítať">
-<meta name="twitter:description" content="Routstr node obslúži požiadavku na LLM bez toho, aby videl prompt alebo odpoveď, a vy nikdy nedostanete jeho API kľúč poskytovateľa. Dvojstranný výpočet TLS kľúčov, zero-knowledge dôkazy, bez dôveryhodného hardvéru.">
-<meta name="twitter:image" content="https://cypherpunk.today/routstr-confidential/img/og.jpg">
-<link rel="icon" href="../img/icon-512.png">
-<link rel="apple-touch-icon" href="../img/apple-touch-icon.png">
-<link rel="stylesheet" href="../style.css">
+<link rel="icon" type="image/png" sizes="96x96" href="../img/icon-96.png?v=160b03d9">
+<link rel="apple-touch-icon" href="../img/apple-touch-icon.png?v=f3b4b8dc">
+<link rel="preload" as="font" type="font/woff2" href="../fonts/archivo-680.woff2?v=e5defe2f" crossorigin>
+<link rel="stylesheet" href="../style.css?v=4f92be69">
 </head>
 <body>
 <a class="skip" href="#main">Preskočiť na obsah</a>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="lock" viewBox="0 0 24 24"><path d="M5 11h14v9H5zM8 11V8a4 4 0 0 1 8 0v3"/></symbol><symbol id="check" viewBox="0 0 24 24"><path d="m4 12.5 5 5L20 6.5"/></symbol><symbol id="plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></symbol></svg>
 <header class="top"><div class="wrap">
-<a class="brand" href="../"><img src="../img/icon-512.png" width="32" height="32" alt="">Routstr Confidential</a>
-<nav aria-label="Jazyk"><ul class="langs"><li><a href="../" hreflang="en" lang="en" title="English">en</a></li><li><a href="../sk/" hreflang="sk" lang="sk" title="Slovenčina" aria-current="page">sk</a></li><li><a href="../cs/" hreflang="cs" lang="cs" title="Čeština">cs</a></li><li><a href="../de/" hreflang="de" lang="de" title="Deutsch">de</a></li><li><a href="../es/" hreflang="es" lang="es" title="Español">es</a></li></ul></nav>
+<a class="brand" href="./"><img src="../img/icon-96.png?v=160b03d9" width="36" height="36" alt=""><div><span>Routstr</span> <span>Confidential</span></div></a>
+<nav aria-label="Jazyk"><ul class="langs"><li><a href="../" hreflang="en" lang="en" aria-label="English" title="English">en</a></li><li><a href="../sk/" hreflang="sk" lang="sk" aria-label="Slovenčina" title="Slovenčina" aria-current="page">sk</a></li><li><a href="../cs/" hreflang="cs" lang="cs" aria-label="Čeština" title="Čeština">cs</a></li><li><a href="../de/" hreflang="de" lang="de" aria-label="Deutsch" title="Deutsch">de</a></li><li><a href="../es/" hreflang="es" lang="es" aria-label="Español" title="Español">es</a></li></ul></nav>
 </div></header>
-<div class="hero"><img src="../img/banner.webp" width="1440" height="611" alt="Routstr Confidential"></div>
-<main id="main" class="wrap">
-<section class="first">
-<h1>Routstr node vybaví váš prompt. Nečíta ho.</h1>
-<p class="sub">Dôverná inferencia pre Routstr, decentralizovaný trh s LLM platený cez Cashu. Node nevidí prompt ani odpoveď a vy nikdy nedostanete API kľúč poskytovateľa, ktorý node používa.</p>
-<div class="btns"><a class="btn p" href="https://github.com/jooray/routstr-confidential">Zdrojový kód na GitHube</a><a class="btn" href="https://jooray.github.io/routstr-confidential-pwa/">Vyskúšať demo aplikáciu</a><a class="btn" href="https://jooray.github.io/routstr-confidential-pwa/testing/">Návod na testovanie</a></div>
-</section>
-<section id="video"><h2>Video</h2><p>Krátke ilustrované video vysvetľuje protokol ako kúzelnícke vystúpenie.</p>
-<div class="vframe"><iframe src="https://player.vimeo.com/video/1235021230?dnt=1" title="Video: Routstr Confidential" allow="fullscreen; picture-in-picture" allowfullscreen loading="lazy"></iframe></div>
-<p class="vlink"><a href="https://juraj.bednar.io/blog/2026/10/12/sedem-kuzelnickych-trikov-v-jednej-ai-poziadavke/">Aj v blogovom článku „Sedem kúzelníckych trikov v jednej AI požiadavke“</a></p></section>
-<section><h2>Čo to je</h2><p>Routstr nodes preposielajú prístup k AI poskytovateľom, napríklad Venice, a platia sa v Cashu. Node bežne vidí každý prompt aj odpoveď a klient mu musí veriť, že spustil model, o ktorý žiadal. Routstr Confidential to mení pre požiadavky, pri ktorých si to vyžiadate.</p><p>Je to softvérový upgrade nodu a routstrd (klientskeho démona). Nepotrebuje špeciálny hardvér, enklávu ani nový účet. Protokol má aj formalizáciu v Lean 4.</p></section>
-<section><h2>Ako to funguje</h2><ul class="cards"><li><h3>S poskytovateľom komunikujete cez node</h3><p>Váš klient je TLS 1.3 klient poskytovateľa. Node len prenáša zašifrované záznamy a sám zapisuje jediný: ten, ktorý nesie jeho API kľúč.</p></li><li><h3>Kľúče TLS sa počítajú spoločne</h3><p>Klient a node spolu vypočítajú TLS key schedule (dvojstranný výpočet). Node dostane kľúč len pre ten jeden záznam. Kľúče pre váš prompt a odpoveď dostane iba váš klient.</p></li><li><h3>Dôkazy určujú, čo smie každá strana zapísať</h3><p>Zero-knowledge dôkazy ukazujú, že záznam nodu zodpovedá zverejnenej šablóne a že node nezapíše nič z vášho, kým nie je dokázané, že vaše záznamy zodpovedajú dohodnutému (model, limit tokenov).</p></li><li><h3>Účtuje sa podľa čísel poskytovateľa</h3><p>Klient odhalí využitie, ktoré nahlásil poskytovateľ, spolu s dôkazom, a node účtuje podľa sadzieb, ktoré vopred podpísal. API kľúč nodu zostáva na nodu.</p></li></ul></section>
-<section><h2>Čo node stále vidí a čo nie je vyriešené</h2><p>Node nevidí vaše prompty ani odpovede a nemôže ich zmeniť tak, aby to poskytovateľ neodmietol alebo váš klient nezistil. Stále však vidí, ktorého poskytovateľa a model používate, kedy, aká je požiadavka dlhá, ktoré požiadavky zdieľajú spojenie a veľkosť každého streamovaného kúska, čo môže prezradiť časť odpovede.</p><p>Poskytovateľ váš prompt vidí ako vždy. Node môže odmietnuť službu alebo si ponechať peniaze po zlyhanej požiadavke; kryje to jeho reputácia. Na začiatku spojenia by node mohol nepozorovane zapísať ďalšie záznamy; nenesú váš obsah, ale mohli by zmeniť, ako ho poskytovateľ spracuje.</p><p>Dvojstranný výpočet, pravidlá HTTP/2 a dôkazy sú nové, nemajú publikovaný bezpečnostný dôkaz a neprešli externým posúdením. Podvádzajúci node sa môže dozvedieť najviac 3 bity na spojenie o jednorazových hodnotách, podľa argumentu, ktorý zatiaľ nie je dôkazom. Otvorenie spojenia stojí asi 16 MB sťahovania. Pozrite <a href="https://github.com/jooray/routstr-confidential/blob/main/docs/SECURITY-CLAIMS.md">bezpečnostné tvrdenia</a>.</p></section>
-<section><h2>Tri časté námietky</h2><details><summary>Môže node zmeniť moje volania nástrojov, systémový prompt alebo správy?</summary><p>Nie. Požiadavka je zašifrovaná kľúčmi, ktoré má len váš klient; ak by node zmenil čo len jeden bajt, poskytovateľ by ju odmietol. Klient navyše kontroluje každú časť odpovede, takže zmenenú odpoveď odhalí a zahodí.</p></details><details><summary>Môže node vymeniť model za lacnejší alebo mi účtovať drahší?</summary><p>Nie. Názov modelu a limit tokenov sú na konci zašifrovanej požiadavky a node ju zadrží, kým klient nedokáže, že tieto časti zodpovedajú dohode. Účet je správa o využití od poskytovateľa pri sadzbách, ktoré node podpísal. Výnimkou je zlyhaná požiadavka, pri ktorej si node môže ponechať rezervovanú sumu.</p></details><details><summary>Môže node čítať moje prompty a odpovede?</summary><p>Nie, spracúva len šifrovaný text a kľúče nikdy neopustia váš počítač. Metadáta ako poskytovateľ, model, časovanie a veľkosti však vidí, ako je uvedené vyššie.</p></details></section>
-<section><h2>Vyskúšajte</h2><p>Node s touto funkciou beží na <a href="https://routstr.cypherpunk.today">routstr.cypherpunk.today</a>. Demo aplikácia sa na neho pripája z prehliadača; <a href="https://jooray.github.io/routstr-confidential-pwa/testing/">návod na testovanie</a> hovorí, čo kontrolovať. Vlastný node alebo routstrd začnite <a href="https://github.com/jooray/routstr-confidential/blob/main/docs/SETUP.md">poznámkami k nastaveniu</a> (anglicky).</p>
-<h3>V upstream Routstr</h3><p>Kód je navrhnutý do Routstr ako tri pull requesty, zatiaľ nezlúčené:</p><ul class="plain"><li><a href="https://github.com/Routstr/routstr-core/pull/855">Routstr/routstr-core#855</a></li><li><a href="https://github.com/Routstr/routstr-sdk/pull/112">Routstr/routstr-sdk#112</a></li><li><a href="https://github.com/Routstr/routstrd/pull/155">Routstr/routstrd#155</a></li></ul></section>
-<section id="posts"><h2>Blogové články</h2><ul class="plain"><li><span class="post-date">2026-10-12</span><a href="https://juraj.bednar.io/blog/2026/10/12/sedem-kuzelnickych-trikov-v-jednej-ai-poziadavke/" hreflang="sk">Sedem kúzelníckych trikov v jednej AI požiadavke</a></li><li><span class="post-date">2026-10-10</span><a href="https://juraj.bednar.io/en/blog-en/2026/10/10/confidential-inference-on-routstr-without-trusted-hardware/" hreflang="en">Confidential inference on Routstr without trusted hardware</a></li><li><span class="post-date">2026-10-12</span><a href="https://juraj.bednar.io/en/blog-en/2026/10/12/seven-magic-tricks-inside-one-ai-request/" hreflang="en">Seven magic tricks inside one AI request</a></li></ul></section>
-<section id="nostr" aria-labelledby="nostr-h"><h2 id="nostr-h">Novinky na Nostri</h2><p>Projekt píše na Nostr, otvorenú sieť, ktorú nevlastní žiadna firma. Prehliadač načíta najnovšie príspevky priamo z relayov; táto stránka nemá vlastný server a nenastavuje cookies.</p>
-<div class="nostr-feed" data-nostr-live data-nprofile="nprofile1qqst8jx6kdxhevey9e8pphgeu54s69jh6c42ggj8e2lx2pwsjlfudrspr3mhxue69uhkummnw3ezucmewp5x2unsw4hxktn5dajxz7gpzemhxue69uhhyetvv9ujuurjd9kkzmpwdejhgkwj5jy" data-limit="4" data-lang="sk" data-layout="list" data-relays="wss://nostr.cypherpunk.today,wss://relay.primal.net"></div>
-<ul class="plain"><li><a href="https://njump.me/nprofile1qqst8jx6kdxhevey9e8pphgeu54s69jh6c42ggj8e2lx2pwsjlfudrspr3mhxue69uhkummnw3ezucmewp5x2unsw4hxktn5dajxz7gpzemhxue69uhhyetvv9ujuurjd9kkzmpwdejhgkwj5jy">Profil na njump.me</a></li><li>routstr-confidential@cypherpunk.today</li><li>Zapy: routstr-confidential@pay.cypherpunk.today</li></ul></section>
-<section id="support" aria-labelledby="support-h"><h2 id="support-h">Podporiť projekt</h2><p>Routstr Confidential je zadarmo a open source. Sumu si vyberiete a platíte na ďalšej stránke.</p><div class="donate"><input type="radio" name="dc" id="dc-eur" aria-label="EUR" checked><input type="radio" name="dc" id="dc-usd" aria-label="USD"><input type="radio" name="dc" id="dc-sats" aria-label="sats"><div class="donate-tabs"><label for="dc-eur">EUR</label><label for="dc-usd">USD</label><label for="dc-sats">sats</label></div><form class="pane pane-eur" method="get" action="https://hackyourself.io/support/s/routstr-confidential"><input type="hidden" name="lang" value="sk"><input type="hidden" name="ref" value="web"><input type="hidden" name="currency" value="EUR"><button name="amount" value="5">5 €</button><button name="amount" value="10">10 €</button><button name="amount" value="25">25 €</button></form><form class="pane pane-usd" method="get" action="https://hackyourself.io/support/s/routstr-confidential"><input type="hidden" name="lang" value="sk"><input type="hidden" name="ref" value="web"><input type="hidden" name="currency" value="USD"><button name="amount" value="5">5 $</button><button name="amount" value="10">10 $</button><button name="amount" value="25">25 $</button></form><form class="pane pane-sats" method="get" action="https://hackyourself.io/support/s/routstr-confidential"><input type="hidden" name="lang" value="sk"><input type="hidden" name="ref" value="web"><input type="hidden" name="currency" value="SATS"><button name="amount" value="10000">10 000</button><button name="amount" value="25000">25 000</button><button name="amount" value="50000">50 000</button></form></div></section>
+<main id="main">
+<div class="top"><div class="wrap hero">
+<div>
+<h1>Uzol Routstr môže vybaviť váš prompt bez toho, aby ho videl.</h1>
+<p class="sub">Dôverná inferencia pre Routstr, decentralizovaný trh s LLM, na ktorom sa platí cez Cashu. Uzol prenáša prompt aj odpoveď zašifrované. API kľúč, ktorým platí poskytovateľovi, nikdy nedostanete.</p>
+<div class="btns"><a class="btn p" href="https://jooray.github.io/routstr-confidential-pwa/">Vyskúšať demo aplikáciu</a><a class="btn" href="https://github.com/jooray/routstr-confidential">Zdrojový kód na GitHube</a></div>
+<p class="exp">Experimentálne, zatiaľ bez externého bezpečnostného posúdenia. Používajte malé sumy. <a href="#limits">Čo nie je vyriešené</a></p>
+</div>
+<figure class="wire">
+<table>
+<caption>Kto môže čo čítať na jednom spojení</caption>
+<thead><tr><th scope="col">Vy</th><th scope="col">Uzol Routstr</th><th scope="col">Poskytovateľ AI</th></tr></thead>
+<tbody class=k><tr><th colspan="3" scope="rowgroup">API kľúč uzla <small>Kľúč TLS majú uzol a poskytovateľ</small></th></tr><tr><td class="none"><i class="pipe"></i><span>nikdy ho nevidíte</span></td><td class="out w"><i class="pipe"></i><span>zapíše ho</span></td><td class="in"><i class="pipe"></i><span>číta ho</span></td></tr></tbody>
+<tbody><tr><th colspan="3" scope="rowgroup">Váš prompt <small>Kľúč TLS majú váš klient a poskytovateľ</small></th></tr><tr><td class="out w"><i class="pipe"></i><span>napíšete ho</span></td><td class="seal"><i class="pipe"><svg class="i" aria-hidden="true"><use href="#lock"/></svg></i><span>vidí šifrovaný text</span></td><td class="in"><i class="pipe"></i><span>číta ho</span></td></tr></tbody>
+<tbody><tr><th colspan="3" scope="rowgroup">Odpoveď <small>Kľúč TLS majú váš klient a poskytovateľ</small></th></tr><tr><td class="out"><i class="pipe"></i><span>čítate ju</span></td><td class="seal back"><i class="pipe"><svg class="i" aria-hidden="true"><use href="#lock"/></svg></i><span>vidí šifrovaný text</span></td><td class="in w"><i class="pipe"></i><span>napíše ju</span></td></tr></tbody>
+<tbody><tr><th colspan="3" scope="rowgroup">Spotreba na vyúčtovanie <small>Kľúč TLS majú váš klient a poskytovateľ</small></th></tr><tr><td class="out"><i class="pipe"></i><span>čítate ju</span></td><td class="shown back"><i class="pipe"><svg class="i" aria-hidden="true"><use href="#check"/></svg></i><span>dostane ju od vás s dôkazom</span></td><td class="in w"><i class="pipe"></i><span>napíše ju</span></td></tr></tbody>
+</table>
+<figcaption>Uzol vidí aj poskytovateľa, model, čas a veľkosti.</figcaption>
+</figure>
+</div></div>
+<section><div class="wrap what">
+<div><h2>Čo to je</h2><p>Uzly Routstr predávajú ďalej prístup k AI poskytovateľom, napríklad k Venice, a platí sa im cez Cashu. Bežne uzol vidí každý prompt aj odpoveď a musíte mu veriť, že spustil model, ktorý ste chceli. Routstr Confidential to mení pri požiadavkách, pri ktorých o to požiadate.</p><p>Je to softvérová aktualizácia uzla a klientskeho démona routstrd. Nepotrebujete špeciálny hardvér ani nový účet.</p></div>
+<div id="video"><div class="vid"><img src="../img/video.webp?v=4596ec18" width="960" height="540" alt="" loading="lazy"><a class="play" href="https://juraj.bednar.io/blog/2026/10/12/sedem-kuzelnickych-trikov-v-jednej-ai-poziadavke/" data-video="1235021230" data-title="Protokol ako kúzelnícke predstavenie"><span><svg viewBox="0 0 16 18" aria-hidden="true"><path d="M1 1v16l14-8z"/></svg>Prehrať video</span></a></div>
+<div class="vidtext"><h2>Protokol ako kúzelnícke predstavenie</h2><p>Sedem trikov v jednej AI požiadavke. 39 minút, s ilustráciami. <span class="note">Načíta sa z Vimea, až keď stlačíte prehrávanie. Nájdete ho aj v <a href="https://juraj.bednar.io/blog/2026/10/12/sedem-kuzelnickych-trikov-v-jednej-ai-poziadavke/">blogovom článku</a>.</span></p></div></div>
+</div></section>
+<section class="how" style="padding-top:0"><div class="wrap">
+<h2>Ako to funguje</h2>
+<ol>
+<li><h3>S poskytovateľom hovoríte cez uzol</h3><p>Váš klient je TLS 1.3 klientom poskytovateľa. Uzol prenáša zašifrované záznamy a sám zapíše jediný: ten, ktorý nesie jeho API kľúč.</p></li>
+<li><h3>Kľúče TLS sa počítajú spoločne</h3><p>Klient a uzol počítajú kľúče TLS spolu, dvojstranným výpočtom. Uzol z neho dostane kľúč k tomu jedinému záznamu. Kľúče k promptu a odpovedi dostane z tejto dvojice iba váš klient.</p></li>
+<li><h3>Dôkazy určujú, čo smie kto zapísať</h3><p>Dôkaz s nulovou znalosťou vám ukáže, že záznam uzla zodpovedá zverejnenej šablóne. Druhý dôkaz ukáže uzlu, že koniec vašej požiadavky uvádza dohodnutý model a limit tokenov. Kým neprejde, uzol požiadavku zadržiava.</p></li>
+<li><h3>Účtuje sa podľa čísel poskytovateľa</h3><p>Klient odhalí spotrebu, ktorú nahlásil poskytovateľ, spolu s dôkazom a uzol ju vyúčtuje podľa sadzieb, ktoré vopred podpísal.</p></li>
+</ol>
+<p class="note">Pri otvorení spojenia sa stiahne asi 16 MB. Ak uzol ponúka HTTP/2, ďalšie požiadavky idú tým istým spojením.</p>
+</div></section>
+<section class="band" id="limits"><div class="wrap">
+<div class="limits"><h2>Čo nie je vyriešené</h2>
+<div><h3>Čo stále vidia ostatní</h3><ul><li>Uzol vidí, ktorého poskytovateľa a model používate a kedy, aká dlhá je požiadavka a ktoré požiadavky idú tým istým spojením.</li><li>Vidí aj veľkosť každého streamovaného kúska, a tá môže prezradiť časť odpovede.</li><li>Poskytovateľ prompt číta, tak ako vždy. Vie tiež, že požiadavky na jednom spojení posiela jeden klient.</li></ul></div>
+<div><h3>Čo môže urobiť nepoctivý uzol</h3><ul><li>Môže odmietnuť službu alebo si po zlyhanej požiadavke nechať peniaze. Proti tomu stojí len jeho reputácia.</li><li>Na začiatku spojenia by mohol zapísať ďalšie záznamy, ktoré neuvidíte. Váš obsah nenesú, ale mohli by zmeniť, ako s ním poskytovateľ naloží. Pri HTTP/1.1 by dokonca mohli vašu požiadavku nahradiť požiadavkou uzla.</li><li>O jednorazových hodnotách by sa mohol dozvedieť najviac 3 bity na spojenie. Argument, o ktorý sa táto hranica opiera, zatiaľ nie je dôkaz.</li></ul></div>
+<div><h3>Čo ešte neprešlo posúdením</h3><ul><li>Dvojstranný výpočet, pravidlá pre HTTP/2 a dôkazy sú nové. Nemajú publikovaný bezpečnostný dôkaz a nikto zvonka ich neposúdil.</li><li>Protokol má <a href="https://github.com/jooray/routstr-confidential/tree/main/formal">formálne modely</a> v Lean 4 a TLA+. Overujú jeho pravidlá a kryptografické časti berú ako dané.</li></ul></div>
+</div>
+<p>Všetky tvrdenia a pri každom to, či je dokázané, odôvodnené alebo predpokladané: <a href="https://github.com/jooray/routstr-confidential/blob/main/docs/SECURITY-CLAIMS.md">bezpečnostné tvrdenia</a> (anglicky).</p>
+</div></section>
+<section class="faq"><div class="wrap side"><h2>Tri časté námietky</h2><div>
+<details><summary>Môže uzol zmeniť moje volania nástrojov, systémový prompt alebo správy?<svg class="i" aria-hidden="true"><use href="#plus"/></svg></summary><p>Nie. Požiadavka je zašifrovaná kľúčmi, ktoré uzol nemá. Keby v nej zmenil jediný bajt, poskytovateľ by ju odmietol. Klient navyše kontroluje každú časť odpovede, takže zmenenú odpoveď odhalí a zahodí.</p></details>
+<details><summary>Môže uzol vymeniť model za lacnejší alebo mi účtovať drahší?<svg class="i" aria-hidden="true"><use href="#plus"/></svg></summary><p>Vo vašej požiadavke nie. Názov modelu a limit tokenov sú na jej konci, zašifrované, a uzol ju zadržiava, kým klient nedokáže, že tieto časti zodpovedajú dohode. Účtuje sa spotreba, ktorú nahlásil poskytovateľ, podľa sadzieb podpísaných uzlom. Zostávajú dve slabé miesta: po zlyhanej požiadavke si uzol môže nechať rezervovanú sumu a nepoctivý uzol by mohol zapísať ďalšie záznamy opísané vyššie.</p></details>
+<details><summary>Môže uzol čítať moje prompty a odpovede?<svg class="i" aria-hidden="true"><use href="#plus"/></svg></summary><p>Nie, prechádza cez neho iba šifrovaný text a vaše kľúče nikdy neopustia váš počítač. Vidí však metadáta: poskytovateľa, model, čas a veľkosti.</p></details>
+</div></div></section>
+<section class="band try" id="try"><div class="wrap">
+<h2>Vyskúšajte si to</h2>
+<div class="ways">
+<div><h3>V prehliadači</h3><p>V <a href="https://jooray.github.io/routstr-confidential-pwa/">demo aplikácii</a> beží celý klient priamo na webovej stránke. Nabijete ju cez Lightning alebo Cashu tokenom a môžete chatovať. Čo si pri tom všímať, opisuje <a href="https://jooray.github.io/routstr-confidential-pwa/testing/">návod na testovanie</a> (anglicky).</p></div>
+<div><h3>S vlastnými nástrojmi</h3><p>routstrd dá vašim aplikáciám lokálne OpenAI API. Zostavíte ho z našich vetiev a pripojíte na živý uzol <a href="https://routstr.cypherpunk.today">routstr.cypherpunk.today</a>: <a href="https://github.com/jooray/routstr-confidential/blob/main/docs/SETUP.md#1-client-only-use-an-existing-node">nastavenie klienta</a> (anglicky).</p></div>
+<div><h3>Na vlastnom uzle</h3><p>Uzol potrebuje vetvu s dôverným režimom a vedľa seba proces sidecar: <a href="https://github.com/jooray/routstr-confidential/blob/main/docs/SETUP.md#2-running-a-node">prevádzka uzla</a> (anglicky).</p></div>
+</div>
+<p class="note prs">Kód sme navrhli do Routstr v troch pull requestoch, zatiaľ nie sú zlúčené: <a href="https://github.com/Routstr/routstr-core/pull/855">routstr-core#855</a>, <a href="https://github.com/Routstr/routstr-sdk/pull/112">routstr-sdk#112</a>, <a href="https://github.com/Routstr/routstrd/pull/155">routstrd#155</a></p>
+</div></section>
+<section id="posts"><div class="wrap side"><h2>Na čítanie</h2>
+<ul class="list">
+<li><a href="https://juraj.bednar.io/en/blog-en/2026/10/10/confidential-inference-on-routstr-without-trusted-hardware/" hreflang="en" lang="en">Confidential inference on Routstr without trusted hardware</a> <span>10. októbra 2026, anglicky</span></li>
+<li><a href="https://juraj.bednar.io/blog/2026/10/12/sedem-kuzelnickych-trikov-v-jednej-ai-poziadavke/" hreflang="sk">Sedem kúzelníckych trikov v jednej AI požiadavke</a> <span>12. októbra 2026</span></li>
+<li><a href="https://juraj.bednar.io/wp-content/uploads/2026/10/routstr-confidential-pre-programatorov.pdf" hreflang="sk">Ako funguje dôverný režim routstr: príručka pre programátorov</a> <span>PDF</span></li>
+<li><a href="https://github.com/jooray/routstr-confidential/blob/main/paper/paper.pdf" hreflang="en">Odborný článok o protokole</a> <span>PDF, anglicky</span></li>
+<li><a href="https://github.com/jooray/routstr-confidential/blob/main/PROTOCOL-V3.md" hreflang="en">Špecifikácia protokolu v3</a> <span>GitHub, anglicky</span></li>
+</ul></div></section>
+<section class="band"><div class="wrap end">
+<div id="nostr"><h2>Novinky na Nostri</h2><p>Projekt píše na Nostr, otvorenú sieť, ktorá nepatrí žiadnej firme. Prehliadač načíta príspevky priamo z relayov a obrázky odtiaľ, kde sú uložené. Táto stránka nenastavuje cookies.</p>
+<div class="nostr-feed" data-nostr-live data-nprofile="nprofile1qqst8jx6kdxhevey9e8pphgeu54s69jh6c42ggj8e2lx2pwsjlfudrspr3mhxue69uhkummnw3ezucmewp5x2unsw4hxktn5dajxz7gpzemhxue69uhhyetvv9ujuurjd9kkzmpwdejhgkwj5jy" data-limit="3" data-lang="sk" data-layout="list" data-relays="wss://nostr.cypherpunk.today,wss://relay.primal.net"></div>
+<dl class="ids"><div><dt>Nostr</dt><dd>routstr-confidential@cypherpunk.today</dd><dd><a href="https://njump.me/nprofile1qqst8jx6kdxhevey9e8pphgeu54s69jh6c42ggj8e2lx2pwsjlfudrspr3mhxue69uhkummnw3ezucmewp5x2unsw4hxktn5dajxz7gpzemhxue69uhhyetvv9ujuurjd9kkzmpwdejhgkwj5jy">Profil na njump.me</a></dd></div><div><dt>Zapy</dt><dd>routstr-confidential@pay.cypherpunk.today</dd></div></dl></div>
+<div id="support"><h2>Podporte projekt</h2><p>Routstr Confidential je zadarmo a open source. Vyberte si sumu, zaplatíte na ďalšej stránke.</p>
+<fieldset class="donate"><legend>Mena</legend><input type="radio" name="dc" id="dc-eur" checked><input type="radio" name="dc" id="dc-usd"><input type="radio" name="dc" id="dc-sats"><div class="tabs"><label for="dc-eur">EUR</label><label for="dc-usd">USD</label><label for="dc-sats">sats</label></div><form class="pane pane-eur" method="get" action="https://hackyourself.io/support/s/routstr-confidential"><input type="hidden" name="lang" value="sk"><input type="hidden" name="ref" value="web"><input type="hidden" name="currency" value="EUR"><button name="amount" value="5">5 €</button><button name="amount" value="10">10 €</button><button name="amount" value="25">25 €</button></form><form class="pane pane-usd" method="get" action="https://hackyourself.io/support/s/routstr-confidential"><input type="hidden" name="lang" value="sk"><input type="hidden" name="ref" value="web"><input type="hidden" name="currency" value="USD"><button name="amount" value="5">5 $</button><button name="amount" value="10">10 $</button><button name="amount" value="25">25 $</button></form><form class="pane pane-sats" method="get" action="https://hackyourself.io/support/s/routstr-confidential"><input type="hidden" name="lang" value="sk"><input type="hidden" name="ref" value="web"><input type="hidden" name="currency" value="SATS"><button name="amount" value="10000">10 000</button><button name="amount" value="25000">25 000</button><button name="amount" value="50000">50 000</button></form></fieldset></div>
+</div></section>
 </main>
 <footer><div class="wrap">
-<p>Autor: <a href="https://juraj.bednar.io/">Juraj Bednar</a>. <a href="https://github.com/jooray/routstr-confidential">GitHub</a> · <a href="https://routstr.ai">Routstr</a> · <a href="https://juraj.bednar.io/showcase/">Súvisiace</a> · <a href="https://hackyourself.io/support/s/routstr-confidential?ref=web&amp;lang=sk">Podporiť projekt</a></p>
-<ul aria-label="Jazyk"><li><a href="../" hreflang="en" lang="en">English</a></li><li><a href="../sk/" hreflang="sk" lang="sk" aria-current="page">Slovenčina</a></li><li><a href="../cs/" hreflang="cs" lang="cs">Čeština</a></li><li><a href="../de/" hreflang="de" lang="de">Deutsch</a></li><li><a href="../es/" hreflang="es" lang="es">Español</a></li></ul>
+<ul><li>Autor: <a href="https://juraj.bednar.io/">Juraj Bednár</a></li><li><a href="https://github.com/jooray/routstr-confidential">GitHub</a></li><li><a href="https://routstr.ai">Routstr</a></li><li><a href="https://juraj.bednar.io/showcase/">Ďalšie projekty</a></li></ul>
+<nav aria-label="Jazyk"><ul><li><a href="../" hreflang="en" lang="en">English</a></li><li><a href="../sk/" hreflang="sk" lang="sk" aria-current="page">Slovenčina</a></li><li><a href="../cs/" hreflang="cs" lang="cs">Čeština</a></li><li><a href="../de/" hreflang="de" lang="de">Deutsch</a></li><li><a href="../es/" hreflang="es" lang="es">Español</a></li></ul></nav>
 </div></footer>
-<script src="../nostr-live.js?v=1.1.0" defer></script>
+<script>document.querySelector(".play").addEventListener("click",function(v){v.preventDefault();var f=document.createElement("iframe");f.src="https://player.vimeo.com/video/"+this.dataset.video+"?dnt=1&autoplay=1";f.title=this.dataset.title;f.allow="autoplay; fullscreen; picture-in-picture";f.allowFullscreen=true;this.parentNode.replaceChildren(f);f.focus()})</script>
+<script src="../nostr-live.js?v=a63696e5" defer></script>
 </body>
 </html>

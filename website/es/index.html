@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Routstr Confidential: inferencia de IA que el nodo de Routstr no puede leer</title>
-<meta name="description" content="Un nodo de Routstr atiende una petición a un LLM sin ver el prompt ni la respuesta, y tú nunca recibes su clave de API del proveedor. Cálculo a dos partes del key schedule de TLS, pruebas de conocimiento cero, sin hardware de confianza.">
+<meta name="description" content="Un nodo de Routstr atiende una petición a un LLM sin ver el prompt ni la respuesta, y tú nunca recibes su clave de API del proveedor. Cálculo a dos partes de las claves TLS, pruebas de conocimiento cero, sin hardware de confianza.">
+<meta name="theme-color" content="#071b38">
 <link rel="canonical" href="https://cypherpunk.today/routstr-confidential/es/">
 <link rel="alternate" hreflang="en" href="https://cypherpunk.today/routstr-confidential/">
 <link rel="alternate" hreflang="sk" href="https://cypherpunk.today/routstr-confidential/sk/">
@@ -13,53 +14,110 @@
 <link rel="alternate" hreflang="es" href="https://cypherpunk.today/routstr-confidential/es/">
 <link rel="alternate" hreflang="x-default" href="https://cypherpunk.today/routstr-confidential/">
 <meta property="og:type" content="website">
+<meta property="og:site_name" content="Routstr Confidential">
 <meta property="og:title" content="Routstr Confidential: inferencia de IA que el nodo de Routstr no puede leer">
-<meta property="og:description" content="Un nodo de Routstr atiende una petición a un LLM sin ver el prompt ni la respuesta, y tú nunca recibes su clave de API del proveedor. Cálculo a dos partes del key schedule de TLS, pruebas de conocimiento cero, sin hardware de confianza.">
+<meta property="og:description" content="Un nodo de Routstr atiende una petición a un LLM sin ver el prompt ni la respuesta, y tú nunca recibes su clave de API del proveedor. Cálculo a dos partes de las claves TLS, pruebas de conocimiento cero, sin hardware de confianza.">
 <meta property="og:url" content="https://cypherpunk.today/routstr-confidential/es/">
-<meta property="og:image" content="https://cypherpunk.today/routstr-confidential/img/og.jpg">
+<meta property="og:image" content="https://cypherpunk.today/routstr-confidential/img/og-es.jpg?v=b6276920">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Un nodo de Routstr puede atender tu prompt sin verlo.">
 <meta property="og:locale" content="es_ES">
+<meta property="og:locale:alternate" content="en_US">
+<meta property="og:locale:alternate" content="sk_SK">
+<meta property="og:locale:alternate" content="cs_CZ">
+<meta property="og:locale:alternate" content="de_DE">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Routstr Confidential: inferencia de IA que el nodo de Routstr no puede leer">
-<meta name="twitter:description" content="Un nodo de Routstr atiende una petición a un LLM sin ver el prompt ni la respuesta, y tú nunca recibes su clave de API del proveedor. Cálculo a dos partes del key schedule de TLS, pruebas de conocimiento cero, sin hardware de confianza.">
-<meta name="twitter:image" content="https://cypherpunk.today/routstr-confidential/img/og.jpg">
-<link rel="icon" href="../img/icon-512.png">
-<link rel="apple-touch-icon" href="../img/apple-touch-icon.png">
-<link rel="stylesheet" href="../style.css">
+<link rel="icon" type="image/png" sizes="96x96" href="../img/icon-96.png?v=160b03d9">
+<link rel="apple-touch-icon" href="../img/apple-touch-icon.png?v=f3b4b8dc">
+<link rel="preload" as="font" type="font/woff2" href="../fonts/archivo-680.woff2?v=e5defe2f" crossorigin>
+<link rel="stylesheet" href="../style.css?v=4f92be69">
 </head>
 <body>
 <a class="skip" href="#main">Saltar al contenido</a>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="lock" viewBox="0 0 24 24"><path d="M5 11h14v9H5zM8 11V8a4 4 0 0 1 8 0v3"/></symbol><symbol id="check" viewBox="0 0 24 24"><path d="m4 12.5 5 5L20 6.5"/></symbol><symbol id="plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></symbol></svg>
 <header class="top"><div class="wrap">
-<a class="brand" href="../"><img src="../img/icon-512.png" width="32" height="32" alt="">Routstr Confidential</a>
-<nav aria-label="Idioma"><ul class="langs"><li><a href="../" hreflang="en" lang="en" title="English">en</a></li><li><a href="../sk/" hreflang="sk" lang="sk" title="Slovenčina">sk</a></li><li><a href="../cs/" hreflang="cs" lang="cs" title="Čeština">cs</a></li><li><a href="../de/" hreflang="de" lang="de" title="Deutsch">de</a></li><li><a href="../es/" hreflang="es" lang="es" title="Español" aria-current="page">es</a></li></ul></nav>
+<a class="brand" href="./"><img src="../img/icon-96.png?v=160b03d9" width="36" height="36" alt=""><div><span>Routstr</span> <span>Confidential</span></div></a>
+<nav aria-label="Idioma"><ul class="langs"><li><a href="../" hreflang="en" lang="en" aria-label="English" title="English">en</a></li><li><a href="../sk/" hreflang="sk" lang="sk" aria-label="Slovenčina" title="Slovenčina">sk</a></li><li><a href="../cs/" hreflang="cs" lang="cs" aria-label="Čeština" title="Čeština">cs</a></li><li><a href="../de/" hreflang="de" lang="de" aria-label="Deutsch" title="Deutsch">de</a></li><li><a href="../es/" hreflang="es" lang="es" aria-label="Español" title="Español" aria-current="page">es</a></li></ul></nav>
 </div></header>
-<div class="hero"><img src="../img/banner.webp" width="1440" height="611" alt="Routstr Confidential"></div>
-<main id="main" class="wrap">
-<section class="first">
-<h1>El nodo de Routstr atiende tu prompt. No lo lee.</h1>
-<p class="sub">Inferencia confidencial para Routstr, el mercado descentralizado de LLM que se paga con Cashu. El nodo no ve el prompt ni la respuesta, y tú nunca recibes la clave de API del proveedor que usa el nodo.</p>
-<div class="btns"><a class="btn p" href="https://github.com/jooray/routstr-confidential">Código en GitHub</a><a class="btn" href="https://jooray.github.io/routstr-confidential-pwa/">Probar la app de demostración</a><a class="btn" href="https://jooray.github.io/routstr-confidential-pwa/testing/">Guía de pruebas</a></div>
-</section>
-<section id="video"><h2>Vídeo</h2><p>Un vídeo ilustrado breve explica el protocolo como un espectáculo de magia (en inglés).</p>
-<div class="vframe"><iframe src="https://player.vimeo.com/video/1235021232?dnt=1" title="Vídeo: Routstr Confidential" allow="fullscreen; picture-in-picture" allowfullscreen loading="lazy"></iframe></div>
-<p class="vlink"><a href="https://juraj.bednar.io/en/blog-en/2026/10/12/seven-magic-tricks-inside-one-ai-request/">También en la entrada «Seven magic tricks inside one AI request»</a></p></section>
-<section><h2>Qué es</h2><p>Los nodos de Routstr revenden acceso a proveedores de IA como Venice y cobran en Cashu. Normalmente el nodo ve cada prompt y cada respuesta, y el cliente tiene que confiar en que ejecutó el modelo pedido. Routstr Confidential cambia eso para las peticiones en las que lo pides.</p><p>Es una actualización de software del nodo y de routstrd (el demonio cliente). No necesita hardware especial, enclave ni cuenta nueva. El protocolo tiene además una formalización en Lean 4.</p></section>
-<section><h2>Cómo funciona</h2><ul class="cards"><li><h3>Hablas con el proveedor a través del nodo</h3><p>Tu cliente es el cliente TLS 1.3 del proveedor. El nodo retransmite los registros cifrados y escribe él mismo solo uno: el que lleva su clave de API.</p></li><li><h3>El key schedule se calcula entre los dos</h3><p>Cliente y nodo calculan juntos el key schedule de TLS (cálculo a dos partes). El nodo obtiene solo la clave de ese registro. Las claves de tu prompt y de la respuesta las obtiene únicamente tu cliente.</p></li><li><h3>Las pruebas fijan lo que cada parte puede escribir</h3><p>Las pruebas de conocimiento cero muestran que el registro del nodo coincide con una plantilla publicada y que el nodo no escribe nada tuyo hasta que se demuestra que tus registros coinciden con lo acordado (modelo, límite de tokens).</p></li><li><h3>La facturación usa las cifras del proveedor</h3><p>Tu cliente revela el uso que informó el proveedor, con una prueba, y el nodo cobra a las tarifas que firmó antes. La clave de API del nodo se queda en el nodo.</p></li></ul></section>
-<section><h2>Lo que el nodo sigue viendo y lo que no está resuelto</h2><p>El nodo no ve tus prompts ni respuestas y no puede cambiarlos sin que el proveedor rechace la petición o tu cliente lo detecte. Sí sigue viendo qué proveedor y modelo usas, cuándo, cuánto mide una petición, qué peticiones comparten conexión y el tamaño de cada fragmento transmitido, lo que puede revelar parte de una respuesta.</p><p>El proveedor sigue viendo tu prompt, como siempre. El nodo puede negar el servicio o quedarse con dinero tras una petición fallida; lo cubre su reputación. Al inicio de una conexión el nodo podría escribir registros adicionales sin que se vean; no llevan tu contenido, pero podrían cambiar cómo lo trata el proveedor.</p><p>El cálculo a dos partes, las reglas de HTTP/2 y las pruebas son nuevos, no tienen una prueba de seguridad publicada ni han tenido revisión externa. Un nodo tramposo podría aprender como máximo 3 bits por conexión sobre valores de un solo uso, según un argumento que aún no es una prueba. Abrir una conexión cuesta unos 16 MB de descarga. Consulta las <a href="https://github.com/jooray/routstr-confidential/blob/main/docs/SECURITY-CLAIMS.md">afirmaciones de seguridad</a> (en inglés).</p></section>
-<section><h2>Tres objeciones habituales</h2><details><summary>¿Puede el nodo cambiar mis llamadas a herramientas, el prompt de sistema o los mensajes?</summary><p>No. Tu petición va cifrada con claves que solo tiene tu cliente; si el nodo cambiara un solo byte, el proveedor la rechazaría. Tu cliente además comprueba cada parte de la respuesta, de modo que una respuesta modificada se detecta y se descarta.</p></details><details><summary>¿Puede el nodo cambiar el modelo por uno más barato o cobrarme uno más caro?</summary><p>No. El nombre del modelo y el límite de tokens van al final de tu petición cifrada, y el nodo la retiene hasta que tu cliente demuestra que esas partes son lo acordado. La factura es el informe de uso del propio proveedor a las tarifas que el nodo firmó. La excepción es una petición fallida, en la que el nodo puede quedarse con el importe reservado.</p></details><details><summary>¿Puede el nodo leer mis prompts y respuestas?</summary><p>No, solo maneja texto cifrado y las claves nunca salen de tu equipo. Sí ve metadatos como proveedor, modelo, momento y tamaños, como se indica arriba.</p></details></section>
-<section><h2>Pruébalo</h2><p>Un nodo con esta función funciona en <a href="https://routstr.cypherpunk.today">routstr.cypherpunk.today</a>. La app de demostración se conecta a él desde el navegador; la <a href="https://jooray.github.io/routstr-confidential-pwa/testing/">guía de pruebas</a> dice qué comprobar. Para tu propio nodo o routstrd, empieza por las <a href="https://github.com/jooray/routstr-confidential/blob/main/docs/SETUP.md">notas de instalación</a> (en inglés).</p>
-<h3>En el upstream de Routstr</h3><p>El código está propuesto a Routstr como tres pull requests, aún sin fusionar:</p><ul class="plain"><li><a href="https://github.com/Routstr/routstr-core/pull/855">Routstr/routstr-core#855</a></li><li><a href="https://github.com/Routstr/routstr-sdk/pull/112">Routstr/routstr-sdk#112</a></li><li><a href="https://github.com/Routstr/routstrd/pull/155">Routstr/routstrd#155</a></li></ul></section>
-<section id="posts"><h2>Entradas del blog</h2><p class="note">Las entradas están en inglés.</p><ul class="plain"><li><span class="post-date">2026-10-10</span><a href="https://juraj.bednar.io/en/blog-en/2026/10/10/confidential-inference-on-routstr-without-trusted-hardware/" hreflang="en">Confidential inference on Routstr without trusted hardware</a></li><li><span class="post-date">2026-10-12</span><a href="https://juraj.bednar.io/en/blog-en/2026/10/12/seven-magic-tricks-inside-one-ai-request/" hreflang="en">Seven magic tricks inside one AI request</a></li></ul></section>
-<section id="nostr" aria-labelledby="nostr-h"><h2 id="nostr-h">Novedades en Nostr</h2><p>El proyecto publica en Nostr, una red abierta que no es de ninguna empresa. Tu navegador carga las últimas publicaciones directamente de los relays; esta página no tiene servidor propio y no usa cookies.</p>
-<div class="nostr-feed" data-nostr-live data-nprofile="nprofile1qqst8jx6kdxhevey9e8pphgeu54s69jh6c42ggj8e2lx2pwsjlfudrspr3mhxue69uhkummnw3ezucmewp5x2unsw4hxktn5dajxz7gpzemhxue69uhhyetvv9ujuurjd9kkzmpwdejhgkwj5jy" data-limit="4" data-lang="es" data-layout="list" data-relays="wss://nostr.cypherpunk.today,wss://relay.primal.net"></div>
-<ul class="plain"><li><a href="https://njump.me/nprofile1qqst8jx6kdxhevey9e8pphgeu54s69jh6c42ggj8e2lx2pwsjlfudrspr3mhxue69uhkummnw3ezucmewp5x2unsw4hxktn5dajxz7gpzemhxue69uhhyetvv9ujuurjd9kkzmpwdejhgkwj5jy">Perfil en njump.me</a></li><li>routstr-confidential@cypherpunk.today</li><li>Zaps: routstr-confidential@pay.cypherpunk.today</li></ul></section>
-<section id="support" aria-labelledby="support-h"><h2 id="support-h">Apoya el proyecto</h2><p>Routstr Confidential es gratuito y de código abierto. Eliges la cantidad y pagas en la página siguiente.</p><div class="donate"><input type="radio" name="dc" id="dc-eur" aria-label="EUR" checked><input type="radio" name="dc" id="dc-usd" aria-label="USD"><input type="radio" name="dc" id="dc-sats" aria-label="sats"><div class="donate-tabs"><label for="dc-eur">EUR</label><label for="dc-usd">USD</label><label for="dc-sats">sats</label></div><form class="pane pane-eur" method="get" action="https://hackyourself.io/support/s/routstr-confidential"><input type="hidden" name="lang" value="en"><input type="hidden" name="ref" value="web"><input type="hidden" name="currency" value="EUR"><button name="amount" value="5">5 €</button><button name="amount" value="10">10 €</button><button name="amount" value="25">25 €</button></form><form class="pane pane-usd" method="get" action="https://hackyourself.io/support/s/routstr-confidential"><input type="hidden" name="lang" value="en"><input type="hidden" name="ref" value="web"><input type="hidden" name="currency" value="USD"><button name="amount" value="5">5 $</button><button name="amount" value="10">10 $</button><button name="amount" value="25">25 $</button></form><form class="pane pane-sats" method="get" action="https://hackyourself.io/support/s/routstr-confidential"><input type="hidden" name="lang" value="en"><input type="hidden" name="ref" value="web"><input type="hidden" name="currency" value="SATS"><button name="amount" value="10000">10 000</button><button name="amount" value="25000">25 000</button><button name="amount" value="50000">50 000</button></form></div></section>
+<main id="main">
+<div class="top"><div class="wrap hero">
+<div>
+<h1>Un nodo de Routstr puede atender tu prompt sin verlo.</h1>
+<p class="sub">Inferencia confidencial para Routstr, el mercado descentralizado de LLM en el que se paga con Cashu. El nodo transmite cifrados tu prompt y la respuesta. Nunca recibes la clave de API con la que paga al proveedor.</p>
+<div class="btns"><a class="btn p" href="https://jooray.github.io/routstr-confidential-pwa/">Probar la app de demostración</a><a class="btn" href="https://github.com/jooray/routstr-confidential">Código en GitHub</a></div>
+<p class="exp">Experimental y, por ahora, sin revisión de seguridad externa. Usa cantidades pequeñas. <a href="#limits">Lo que no está resuelto</a></p>
+</div>
+<figure class="wire">
+<table>
+<caption>Quién puede leer qué en una conexión</caption>
+<thead><tr><th scope="col">Tú</th><th scope="col">Nodo de Routstr</th><th scope="col">Proveedor de IA</th></tr></thead>
+<tbody class=k><tr><th colspan="3" scope="rowgroup">La clave de API del nodo <small>La clave TLS la tienen el nodo y el proveedor</small></th></tr><tr><td class="none"><i class="pipe"></i><span>nunca la ves</span></td><td class="out w"><i class="pipe"></i><span>la escribe</span></td><td class="in"><i class="pipe"></i><span>la lee</span></td></tr></tbody>
+<tbody><tr><th colspan="3" scope="rowgroup">Tu prompt <small>La clave TLS la tienen tu cliente y el proveedor</small></th></tr><tr><td class="out w"><i class="pipe"></i><span>lo escribes</span></td><td class="seal"><i class="pipe"><svg class="i" aria-hidden="true"><use href="#lock"/></svg></i><span>ve texto cifrado</span></td><td class="in"><i class="pipe"></i><span>lo lee</span></td></tr></tbody>
+<tbody><tr><th colspan="3" scope="rowgroup">La respuesta <small>La clave TLS la tienen tu cliente y el proveedor</small></th></tr><tr><td class="out"><i class="pipe"></i><span>la lees</span></td><td class="seal back"><i class="pipe"><svg class="i" aria-hidden="true"><use href="#lock"/></svg></i><span>ve texto cifrado</span></td><td class="in w"><i class="pipe"></i><span>la escribe</span></td></tr></tbody>
+<tbody><tr><th colspan="3" scope="rowgroup">El consumo, para la factura <small>La clave TLS la tienen tu cliente y el proveedor</small></th></tr><tr><td class="out"><i class="pipe"></i><span>lo lees</span></td><td class="shown back"><i class="pipe"><svg class="i" aria-hidden="true"><use href="#check"/></svg></i><span>se lo das tú, con una prueba</span></td><td class="in w"><i class="pipe"></i><span>lo escribe</span></td></tr></tbody>
+</table>
+<figcaption>El nodo también ve el proveedor, el modelo, el momento y los tamaños.</figcaption>
+</figure>
+</div></div>
+<section><div class="wrap what">
+<div><h2>Qué es</h2><p>Los nodos de Routstr revenden acceso a proveedores de IA como Venice y cobran en Cashu. Normalmente el nodo ve cada prompt y cada respuesta, y tienes que confiar en que ejecutó el modelo que pediste. Routstr Confidential cambia eso para las peticiones en las que lo pides.</p><p>Es una actualización de software del nodo y de routstrd, el demonio cliente. No necesitas hardware especial ni una cuenta nueva.</p></div>
+<div id="video"><div class="vid"><img src="../img/video.webp?v=4596ec18" width="960" height="540" alt="" loading="lazy"><a class="play" href="https://juraj.bednar.io/en/blog-en/2026/10/12/seven-magic-tricks-inside-one-ai-request/" data-video="1235021232" data-title="El protocolo como espectáculo de magia"><span><svg viewBox="0 0 16 18" aria-hidden="true"><path d="M1 1v16l14-8z"/></svg>Reproducir el vídeo</span></a></div>
+<div class="vidtext"><h2>El protocolo como espectáculo de magia</h2><p>Siete trucos en una petición de IA. 35 minutos, con ilustraciones, en inglés. <span class="note">Se carga desde Vimeo al pulsar reproducir. También está en la <a href="https://juraj.bednar.io/en/blog-en/2026/10/12/seven-magic-tricks-inside-one-ai-request/">entrada del blog</a> (en inglés).</span></p></div></div>
+</div></section>
+<section class="how" style="padding-top:0"><div class="wrap">
+<h2>Cómo funciona</h2>
+<ol>
+<li><h3>Hablas con el proveedor a través del nodo</h3><p>Tu cliente es el cliente TLS 1.3 del proveedor. El nodo retransmite los registros cifrados y él mismo escribe solo uno: el que lleva su clave de API.</p></li>
+<li><h3>Las claves TLS se calculan entre los dos</h3><p>Cliente y nodo calculan juntos las claves TLS, en un cálculo a dos partes. El nodo obtiene la clave de ese único registro. De los dos, solo tu cliente obtiene las claves de tu prompt y de la respuesta.</p></li>
+<li><h3>Las pruebas fijan lo que cada parte puede escribir</h3><p>Una prueba de conocimiento cero te muestra que el registro del nodo coincide con una plantilla publicada. Otra le muestra al nodo que el final de tu petición indica el modelo y el límite de tokens acordados. Hasta que esa prueba pasa, el nodo retiene la petición.</p></li>
+<li><h3>La factura usa las cifras del proveedor</h3><p>Tu cliente revela el consumo que informó el proveedor, con una prueba, y el nodo lo cobra a las tarifas que firmó antes.</p></li>
+</ol>
+<p class="note">Abrir una conexión descarga unos 16 MB. Si el nodo ofrece HTTP/2, las siguientes peticiones reutilizan la conexión.</p>
+</div></section>
+<section class="band" id="limits"><div class="wrap">
+<div class="limits"><h2>Lo que no está resuelto</h2>
+<div><h3>Lo que otros siguen viendo</h3><ul><li>El nodo ve qué proveedor y modelo usas y cuándo, cuánto mide una petición y qué peticiones comparten conexión.</li><li>También ve el tamaño de cada fragmento transmitido, que puede revelar parte de una respuesta.</li><li>El proveedor lee tu prompt, como siempre. También sabe que las peticiones de una misma conexión vienen de un mismo cliente.</li></ul></div>
+<div><h3>Lo que puede hacer un nodo deshonesto</h3><ul><li>Puede negar el servicio o quedarse con dinero tras una petición fallida. Contra eso solo está su reputación.</li><li>Al inicio de una conexión podría escribir registros adicionales que no ves. No llevan tu contenido, pero podrían cambiar cómo lo trata el proveedor. Con HTTP/1.1 podrían incluso poner una petición del nodo en lugar de la tuya.</li><li>Podría aprender como máximo 3 bits por conexión sobre valores de un solo uso. El argumento de ese límite aún no es una demostración.</li></ul></div>
+<div><h3>Lo que aún no se ha revisado</h3><ul><li>El cálculo a dos partes, las reglas de HTTP/2 y las pruebas son nuevos. No tienen una demostración de seguridad publicada ni han tenido revisión externa.</li><li>Hay <a href="https://github.com/jooray/routstr-confidential/tree/main/formal">modelos formales</a> del protocolo en Lean 4 y TLA+. Comprueban sus reglas y dan por supuestas las partes criptográficas.</li></ul></div>
+</div>
+<p>Cada afirmación, y si está demostrada, argumentada o supuesta: <a href="https://github.com/jooray/routstr-confidential/blob/main/docs/SECURITY-CLAIMS.md">afirmaciones de seguridad</a> (en inglés).</p>
+</div></section>
+<section class="faq"><div class="wrap side"><h2>Tres objeciones habituales</h2><div>
+<details><summary>¿Puede el nodo cambiar mis llamadas a herramientas, el prompt de sistema o los mensajes?<svg class="i" aria-hidden="true"><use href="#plus"/></svg></summary><p>No. Tu petición va cifrada con claves que el nodo no tiene; si cambiara un solo byte, el proveedor la rechazaría. Además, tu cliente comprueba cada parte de la respuesta, de modo que una respuesta modificada se detecta y se descarta.</p></details>
+<details><summary>¿Puede el nodo cambiar el modelo por uno más barato o cobrarme uno más caro?<svg class="i" aria-hidden="true"><use href="#plus"/></svg></summary><p>En tu petición, no. El nombre del modelo y el límite de tokens van cifrados al final, y el nodo la retiene hasta que tu cliente demuestra que esas partes son lo acordado. Se cobra el consumo que informó el proveedor a las tarifas que firmó el nodo. Quedan dos huecos: tras una petición fallida el nodo puede quedarse con el importe reservado, y un nodo deshonesto podría escribir los registros adicionales descritos arriba.</p></details>
+<details><summary>¿Puede el nodo leer mis prompts y respuestas?<svg class="i" aria-hidden="true"><use href="#plus"/></svg></summary><p>No, solo maneja texto cifrado y tus claves nunca salen de tu equipo. Sí ve metadatos como el proveedor, el modelo, el momento y los tamaños.</p></details>
+</div></div></section>
+<section class="band try" id="try"><div class="wrap">
+<h2>Pruébalo</h2>
+<div class="ways">
+<div><h3>En el navegador</h3><p>La <a href="https://jooray.github.io/routstr-confidential-pwa/">app de demostración</a> ejecuta todo el cliente en una página web. Recárgala con Lightning o con un token de Cashu y chatea. La <a href="https://jooray.github.io/routstr-confidential-pwa/testing/">guía de pruebas</a> (en inglés) dice qué comprobar.</p></div>
+<div><h3>Con tus propias herramientas</h3><p>routstrd ofrece a tus apps una API de OpenAI local. Compílalo desde nuestras ramas y usa el nodo en marcha <a href="https://routstr.cypherpunk.today">routstr.cypherpunk.today</a>: <a href="https://github.com/jooray/routstr-confidential/blob/main/docs/SETUP.md#1-client-only-use-an-existing-node">configurar el cliente</a> (en inglés).</p></div>
+<div><h3>En tu propio nodo</h3><p>Un nodo necesita la rama con el modo confidencial y, a su lado, un proceso sidecar: <a href="https://github.com/jooray/routstr-confidential/blob/main/docs/SETUP.md#2-running-a-node">montar un nodo</a> (en inglés).</p></div>
+</div>
+<p class="note prs">El código está propuesto a Routstr en tres pull requests, aún sin fusionar: <a href="https://github.com/Routstr/routstr-core/pull/855">routstr-core#855</a>, <a href="https://github.com/Routstr/routstr-sdk/pull/112">routstr-sdk#112</a>, <a href="https://github.com/Routstr/routstrd/pull/155">routstrd#155</a></p>
+</div></section>
+<section id="posts"><div class="wrap side"><h2>Para leer más</h2>
+<ul class="list">
+<li><a href="https://juraj.bednar.io/en/blog-en/2026/10/10/confidential-inference-on-routstr-without-trusted-hardware/" hreflang="en" lang="en">Confidential inference on Routstr without trusted hardware</a> <span>10 de octubre de 2026, en inglés</span></li>
+<li><a href="https://juraj.bednar.io/en/blog-en/2026/10/12/seven-magic-tricks-inside-one-ai-request/" hreflang="en" lang="en">Seven magic tricks inside one AI request</a> <span>12 de octubre de 2026, en inglés</span></li>
+<li><a href="https://juraj.bednar.io/wp-content/uploads/2026/10/routstr-confidential-for-programmers.pdf" hreflang="en" lang="en">How routstr confidential mode works: a programmer’s guide</a> <span>PDF, en inglés</span></li>
+<li><a href="https://github.com/jooray/routstr-confidential/blob/main/paper/paper.pdf" hreflang="en">El artículo técnico</a> <span>PDF, en inglés</span></li>
+<li><a href="https://github.com/jooray/routstr-confidential/blob/main/PROTOCOL-V3.md" hreflang="en">La especificación, protocolo v3</a> <span>GitHub, en inglés</span></li>
+</ul></div></section>
+<section class="band"><div class="wrap end">
+<div id="nostr"><h2>Novedades en Nostr</h2><p>El proyecto publica en Nostr, una red abierta que no es de ninguna empresa. Tu navegador carga las publicaciones directamente de los relays y las imágenes de donde estén alojadas. Esta página no usa cookies.</p>
+<div class="nostr-feed" data-nostr-live data-nprofile="nprofile1qqst8jx6kdxhevey9e8pphgeu54s69jh6c42ggj8e2lx2pwsjlfudrspr3mhxue69uhkummnw3ezucmewp5x2unsw4hxktn5dajxz7gpzemhxue69uhhyetvv9ujuurjd9kkzmpwdejhgkwj5jy" data-limit="3" data-lang="es" data-layout="list" data-relays="wss://nostr.cypherpunk.today,wss://relay.primal.net"></div>
+<dl class="ids"><div><dt>Nostr</dt><dd>routstr-confidential@cypherpunk.today</dd><dd><a href="https://njump.me/nprofile1qqst8jx6kdxhevey9e8pphgeu54s69jh6c42ggj8e2lx2pwsjlfudrspr3mhxue69uhkummnw3ezucmewp5x2unsw4hxktn5dajxz7gpzemhxue69uhhyetvv9ujuurjd9kkzmpwdejhgkwj5jy">Perfil en njump.me</a></dd></div><div><dt>Zaps</dt><dd>routstr-confidential@pay.cypherpunk.today</dd></div></dl></div>
+<div id="support"><h2>Apoya el proyecto</h2><p>Routstr Confidential es gratuito y de código abierto. Elige una cantidad y paga en la página siguiente (en inglés).</p>
+<fieldset class="donate"><legend>Moneda</legend><input type="radio" name="dc" id="dc-eur" checked><input type="radio" name="dc" id="dc-usd"><input type="radio" name="dc" id="dc-sats"><div class="tabs"><label for="dc-eur">EUR</label><label for="dc-usd">USD</label><label for="dc-sats">sats</label></div><form class="pane pane-eur" method="get" action="https://hackyourself.io/support/s/routstr-confidential"><input type="hidden" name="lang" value="en"><input type="hidden" name="ref" value="web"><input type="hidden" name="currency" value="EUR"><button name="amount" value="5">5 €</button><button name="amount" value="10">10 €</button><button name="amount" value="25">25 €</button></form><form class="pane pane-usd" method="get" action="https://hackyourself.io/support/s/routstr-confidential"><input type="hidden" name="lang" value="en"><input type="hidden" name="ref" value="web"><input type="hidden" name="currency" value="USD"><button name="amount" value="5">5 $</button><button name="amount" value="10">10 $</button><button name="amount" value="25">25 $</button></form><form class="pane pane-sats" method="get" action="https://hackyourself.io/support/s/routstr-confidential"><input type="hidden" name="lang" value="en"><input type="hidden" name="ref" value="web"><input type="hidden" name="currency" value="SATS"><button name="amount" value="10000">10 000</button><button name="amount" value="25000">25 000</button><button name="amount" value="50000">50 000</button></form></fieldset></div>
+</div></section>
 </main>
 <footer><div class="wrap">
-<p>Por <a href="https://juraj.bednar.io/en/">Juraj Bednar</a>. <a href="https://github.com/jooray/routstr-confidential">GitHub</a> · <a href="https://routstr.ai">Routstr</a> · <a href="https://juraj.bednar.io/showcase/">Relacionado</a> · <a href="https://hackyourself.io/support/s/routstr-confidential?ref=web&amp;lang=en">Apoya el proyecto</a></p>
-<ul aria-label="Idioma"><li><a href="../" hreflang="en" lang="en">English</a></li><li><a href="../sk/" hreflang="sk" lang="sk">Slovenčina</a></li><li><a href="../cs/" hreflang="cs" lang="cs">Čeština</a></li><li><a href="../de/" hreflang="de" lang="de">Deutsch</a></li><li><a href="../es/" hreflang="es" lang="es" aria-current="page">Español</a></li></ul>
+<ul><li>Por <a href="https://juraj.bednar.io/en/">Juraj Bednar</a></li><li><a href="https://github.com/jooray/routstr-confidential">GitHub</a></li><li><a href="https://routstr.ai">Routstr</a></li><li><a href="https://juraj.bednar.io/showcase/">Más proyectos</a></li></ul>
+<nav aria-label="Idioma"><ul><li><a href="../" hreflang="en" lang="en">English</a></li><li><a href="../sk/" hreflang="sk" lang="sk">Slovenčina</a></li><li><a href="../cs/" hreflang="cs" lang="cs">Čeština</a></li><li><a href="../de/" hreflang="de" lang="de">Deutsch</a></li><li><a href="../es/" hreflang="es" lang="es" aria-current="page">Español</a></li></ul></nav>
 </div></footer>
-<script src="../nostr-live.js?v=1.1.0" defer></script>
+<script>document.querySelector(".play").addEventListener("click",function(v){v.preventDefault();var f=document.createElement("iframe");f.src="https://player.vimeo.com/video/"+this.dataset.video+"?dnt=1&autoplay=1";f.title=this.dataset.title;f.allow="autoplay; fullscreen; picture-in-picture";f.allowFullscreen=true;this.parentNode.replaceChildren(f);f.focus()})</script>
+<script src="../nostr-live.js?v=a63696e5" defer></script>
 </body>
 </html>
