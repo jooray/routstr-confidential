@@ -156,4 +156,8 @@ def main : IO UInt32 := do
   IO.println s!"rules: {allReasons.length * 2} entries checked; cases: {okCount}/{cases.size} agree"
   return if bad == 0 then 0 else 1
 
-#eval main
+-- A mismatch must fail the `lean` run (non-zero exit status), not only print: `#eval` of an `IO` action
+-- that throws is an error of the file.
+#eval show IO Unit from do
+  let c ← main
+  if c != 0 then throw <| IO.userError "request-outcome vectors: mismatch"

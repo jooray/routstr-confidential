@@ -406,11 +406,24 @@ def deferOr (cfg : Cfg) (s : St) (d : Disc) : St :=
     else { s with deferred := some d }
   else onDisc cfg s d
 
+/-- `run_deferred` (main.rs). An `accept` or `disclose_head` needs every client record proven
+(`onDiscloseHead`, `onAccept`): when the proof that just returned left records queued unproven (a control
+record the client sent meanwhile), their π_WIN starts first (`prove_rest_first`, 6a07038) and the
+disclosure stays deferred; it is handled when that proof returns. -/
+def Disc.needsAll : Disc → Bool
+  | .head _ _ => true
+  | .accept _ => true
+  | .reset _ _ => false
+
 def runDeferred (R : Rules) (cfg : Cfg) (s : St) : St :=
   if s.win.isRecords then s
   else match s.deferred with
     | none => s
-    | some d => pump R cfg (onDisc cfg { s with deferred := none } d)
+    | some d =>
+      if d.needsAll && s.phase == .body && s.queue.any (!·.proven) then
+        (if (nextBatch cfg s).win.isRecords then nextBatch cfg s
+         else pump R cfg (onDisc cfg { s with deferred := none } d))
+      else pump R cfg (onDisc cfg { s with deferred := none } d)
 
 def onProveWin (R : Rules) (cfg : Cfg) (s : St) : St :=
   match s.win with
@@ -1726,9 +1739,20 @@ theorem inv_deferOr {cfg : Cfg} {s : St} (d : Disc) (h : Inv cfg s) : Inv cfg (d
 
 theorem inv_runDeferred {cfg : Cfg} {s : St} (h : Inv cfg s) : Inv cfg (runDeferred code cfg s) := by
   unfold runDeferred
-  split; · exact h
-  split; · exact h
-  exact inv_pump (inv_onDisc _ (inv_of_view rfl h))
+  by_cases h1 : s.win.isRecords = true
+  · rw [if_pos h1]; exact h
+  rw [if_neg h1]
+  cases hd : s.deferred with
+  | none => exact h
+  | some d =>
+    dsimp only
+    by_cases hc : (d.needsAll && s.phase == Phase.body && s.queue.any (!·.proven)) = true
+    · rw [if_pos hc]
+      simp only [Bool.and_eq_true, beq_iff_eq] at hc
+      by_cases h2 : (nextBatch cfg s).win.isRecords = true
+      · rw [if_pos h2]; exact inv_nextBatch h hc.1.2
+      · rw [if_neg h2]; exact inv_pump (inv_onDisc d (inv_of_view rfl h))
+    · rw [if_neg hc]; exact inv_pump (inv_onDisc d (inv_of_view rfl h))
 
 end Routstr.Session
 
@@ -1992,18 +2016,29 @@ theorem onDisc_requests {cfg : Cfg} {s : St} (d : Disc) : (onDisc cfg s d).reque
   cases d <;> simp only [onDisc, onDiscloseHead, onDiscloseReset, onAccept] <;>
     repeat' (first | split | rfl | exact settle_requests)
 
+theorem runDeferred_requests {R : Rules} {cfg : Cfg} {s : St} : (runDeferred R cfg s).requests = s.requests := by
+  unfold runDeferred
+  by_cases h1 : s.win.isRecords = true
+  · rw [if_pos h1]
+  rw [if_neg h1]
+  cases hd : s.deferred with
+  | none => rfl
+  | some d =>
+    dsimp only
+    by_cases hc : (d.needsAll && s.phase == Phase.body && s.queue.any (!·.proven)) = true
+    · rw [if_pos hc]
+      by_cases h2 : (nextBatch cfg s).win.isRecords = true
+      · rw [if_pos h2]; exact nextBatch_requests s
+      · rw [if_neg h2, pump_requests, onDisc_requests]
+    · rw [if_neg hc, pump_requests, onDisc_requests]
+
 theorem onProveWin_requests {cfg : Cfg} {s : St} : (onProveWin code cfg s).requests = s.requests := by
   unfold onProveWin
   split
   · rfl
   · split; rfl; split; rfl
     split
-    · unfold runDeferred
-      split
-      · rfl
-      · split
-        · rfl
-        · rw [pump_requests, onDisc_requests]
+    · exact runDeferred_requests
     · rw [pump_requests]
   · exact settle_requests
   · exact settle_requests
@@ -2352,6 +2387,24 @@ theorem deferred_refusal_goes_first :
     Out.bodyReleased 1 ∉ (run code cfg0 init deferredRefusal).outs ∧
     (run code cfg0 init deferredRefusal).deferred.isNone = true := by decide
 
+/-- Regression for 6a07038 (`prove_rest_first`): a `disclose_head` is deferred behind the π_WIN of a PING ACK,
+and the client queues a second PING ACK meanwhile. When the first proof returns, S starts the second
+PING ACK's π_WIN and keeps the disclosure waiting (the connection stays open); only when that proof
+returns is the disclosure handled. Before 6a07038 (and in this model until then) it ended the connection
+with "disclose_head while client records are unproven". -/
+def deferredBehindCtl : List Ev :=
+  opening ++ [.request 1 300 20 false true, hdr 1, dat 1 200 false, dat 1 100 true, .release 1 3, .proveWin,
+    .ctl .pingAck, .record 18 .pingAck, .discloseHead 1 true,
+    .ctl .pingAck, .record 18 .pingAck, .proveWin]
+
+theorem deferred_waits_for_ctl_proof :
+    (run code cfg0 init deferredBehindCtl).phase = .body ∧
+    (run code cfg0 init deferredBehindCtl).deferred.isSome = true ∧
+    (run code cfg0 init deferredBehindCtl).win.isRecords = true ∧
+    (run code cfg0 init (deferredBehindCtl ++ [.proveWin])).phase = .body ∧
+    (run code cfg0 init (deferredBehindCtl ++ [.proveWin])).deferred.isNone = true ∧
+    (run code cfg0 init (deferredBehindCtl ++ [.proveWin])).win = .errorHead := by decide
+
 /-! ## Necessity: drop one rule and the corresponding property fails on a concrete trace -/
 
 /-- `h2-k-rst-reuse`: after request 1 settled, the client sends a HEADERS record for stream 5 with no
@@ -2423,6 +2476,27 @@ def attackCtlHeaders : List Ev := opening ++ [.ctl .pingAck, .record 18 (.header
 
 theorem attackCtlHeaders_refused : (run code cfg0 init attackCtlHeaders).phase = .closed ∧
     (run code cfg0 init attackCtlHeaders).wire.length = 1 := by decide
+
+/-- The check `h2-k-ctl-headers` relies on is the π_WIN of the control record (its frame header and last
+byte, `winOK`). A π_WIN that verified a false statement (soundness removed, `onProveWin` without
+`batchOK`) lets the HEADERS frame in a PING ACK's record reach U, with no accepted request behind it. -/
+def stepNoWinCheck (cfg : Cfg) (s : St) (e : Ev) : St :=
+  match e with
+  | .proveWin =>
+    if s.phase = .closed then s
+    else match s.win with
+      | .records c => pump code cfg { s with queue := markProven c s.queue, win := .none, inflightNoReq := false }
+      | _ => step code cfg s e
+  | _ => step code cfg s e
+
+def runNoWinCheck (cfg : Cfg) (s : St) : List Ev → St
+  | [] => s
+  | e :: es => runNoWinCheck cfg (stepNoWinCheck cfg s e) es
+
+theorem attackCtlHeaders_without_check :
+    let s := runNoWinCheck cfg0 init attackCtlHeaders
+    s.phase = .body ∧ ∃ r ∈ s.wire, r.key.truth = .headers 3 true ∧ r.key.owner = 0 := by
+  refine ⟨by decide, ⟨(runNoWinCheck cfg0 init attackCtlHeaders).wire.head!, by decide, by decide, by decide⟩⟩
 
 end Routstr.Session
 

@@ -47,8 +47,11 @@ symbolic term algebra. What it adds to the statuses above, and what it does not:
   the per-stage check of claim 2 (the per-gate condition, the IT-MAC identity in any commutative ring, at
   most `2^(n−m)` passing keys for a nonzero error) and the exact arithmetic of its bound; the leakage lemma
   behind claim 3's factor of 8; claim 9 at byte level (records and frames) and at the level of the
-  sidecar's state machine (an inductive invariant over every reachable state); claim 10 (the SSE suffix
-  lemma: model output cannot fake a usage tail) and claim 11 under H9; claim 12's bounds and count; claims
+  sidecar's state machine (an inductive invariant over every reachable state); claim 10 up to one step
+  (the SSE suffix lemma: an accepted usage tail is a suffix of the provider's last event on the request's own
+  stream, the whole event when line-aligned; that a proper suffix starting inside a JSON string is refused by
+  the event parser is argued in §5.4, not proved) and claim 11 under H9 (not the rule that an RST_STREAM
+  refuses a request only from server record `S_k`); claim 12's bounds and count; claims
   15 and 16 as properties of the money rules, the GOAWAY window and the eviction rules (claim 16 under the
   provider timing of H5 and H12, `Money.Provider.Timely`).
 - **An independent review (2026-12-08)** found four places where the model and the code agreed and were

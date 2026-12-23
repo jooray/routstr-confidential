@@ -574,7 +574,12 @@ If N's grammar accepts R and the usage event U, then U is a suffix of the provid
 this request's stream, and U = J_m when the text before R on the stream ends at a line start (always so
 when the provider starts DATA frames at event boundaries).
 
-Assumptions: `HonestChat` (H8), well-formed frames. No axioms. -/
+Assumptions: `HonestChat` (H8), well-formed frames. No axioms.
+
+Gap against §5.4 ("the disclosed event is always a whole event"): a DATA frame may start inside the last
+event, and then this theorem gives only `U <:+ J_m`. That such a proper suffix is not accepted by
+`usageAccept` (it starts inside a JSON string) is the JSON parser's property and is not proved here
+(see `mid_event_frame_start`). -/
 theorem usage_tail_sound_at_frame (acc : Bytes → Bool) (s : Nat) (Js : List Bytes)
     (fs : List Frame) (hwf : ∀ f ∈ fs, f.WF) (hon : HonestChat s Js fs) (i : Nat)
     (text U : Bytes) (hp : parseUsageTail (encAll (fs.drop i)) s = some text)
@@ -730,7 +735,11 @@ theorem cross_request (acc : Bytes → Bool) (n : Nat) (Js : List Bytes) (fs : L
 server record they start in. If every frame of request `n`'s stream arrived before `S_{n+1}` (requests
 are sequential: `request` n+1 is accepted only after n's settlement, and n's disclosure ran to the last
 record N held, END_STREAM included) and the disclosure covers only records `≥ first ≥ S_{n+1}`, then
-none of request `n`'s frames is covered. -/
+none of request `n`'s frames is covered.
+
+This is arithmetic over its two hypotheses: `hprev` (every frame of request `n`'s stream arrived before
+`S_{n+1}`: sequential requests, the provider's H8) and `hfirst` (the code's check `first ≥ s_k`) are the
+content of the claim. It does not derive them. -/
 theorem interval_excludes_previous (located : List (Nat × Frame)) (n S first : Nat)
     (hprev : ∀ p ∈ located, p.2.stream = reqStream n → p.1 < S) (hfirst : S ≤ first) :
     ∀ p ∈ located.filter (fun p => first ≤ p.1), p.2.stream ≠ reqStream n := by
@@ -960,7 +969,12 @@ and *causality with `i ≤ S_k`*: the provider sent nothing on the request's str
 (it cannot answer a stream before N wrote the request's first record, which N writes only after
 counting `S_k ≥ i` records). Then the provider's frame stream shows a refusal before any answer on the
 stream: nothing on it but WINDOW_UPDATE, then the refusing frame. With RFC 9113 §8.7 the request was not
-processed. -/
+processed.
+
+Not in the statement: `rstAllowed` is only "a record of the request was written". The sidecar's further
+rule since 6a07038 (an RST_STREAM counts only in a server record `S_k` or later, since an earlier one
+resets a stream the provider had not seen yet; PROTOCOL-V3.md §5.4.1, §12.8) needs record indices, which
+this model does not have. -/
 theorem refusal_sound (s : Nat) (rstAllowed : Bool) (before gs : List Frame)
     (hwf : ∀ g ∈ gs, g.WF) (causal : ∀ g ∈ before, g.stream ≠ s)
     (R T : Bytes) (hR : R ++ T = encAll gs) (h : Frame)

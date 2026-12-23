@@ -104,6 +104,8 @@ def runH2 : IO (Nat × Nat) := do
   IO.println s!"usage-window-vectors: {p1} pass, {f1} fail"
   IO.println s!"usage-event-vectors:  {p2} pass, {f2} fail"
   IO.println s!"h2 grammar checks:    {p3} pass, {f3} fail"
+  -- A failed vector must fail the `lean` run (non-zero exit status), not only print.
+  if f1 + f2 + f3 != 0 then throw <| IO.userError "disclosure vectors: a vector failed"
 
 #print axioms Routstr.Disclosure.sse_tail
 #print axioms Routstr.Disclosure.usage_tail_sound_at_frame

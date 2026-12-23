@@ -2068,7 +2068,7 @@ outcome:
 | `v` | `1`, the format |
 | `sid`, `http`, `n` | the connection, its framing, the request |
 | `outcome` | `"charged"` when `cost_msats` > 0, else `"released"` |
-| `reason` | `request_received` (written in full, no settlement: the reservation), `settlement_failed` (the billing write failed: the reservation after `body_released`, released in full before it), `settled_without_receipt` (charged what its settlement says, but the deposit could not be released, so N sent no receipt; only after C disclosed the answer, before or after `body_released`, and never more than that disclosure costs by the per-request table above: before `body_released` only an error head or a refusal settles, at most the abandon fee; after it a 5xx error head may cost the reservation), `provider_refused` (a node before 2026-11-24 only: the provider sent bytes and closed first: the session fee if still due; clients still accept it from such a node), `provider_unreachable`, `sidecar_failure` (released in full), `request_abandoned` (the abandon fee, or released in full when the deposit is charged for it), `evicted` (released in full on a connection closed for a newer setup, row 13: a framing-`"1.1"` request 1 without a ClientHello, else a race), `unattested` (a usage without an attestation: released), `not_started` (the sidecar never accepted it: released) |
+| `reason` | `request_received` (written in full, no settlement: the reservation), `settlement_failed` (the billing write failed: the reservation after `body_released`, released in full before it), `settled_without_receipt` (charged what its settlement says, but the deposit could not be released, so N sent no receipt; only after C disclosed the answer, before or after `body_released`, and never more than that disclosure costs by the per-request table above: before `body_released` only an error head or a refusal settles, at most the abandon fee; after it a 5xx error head may cost the reservation), `provider_refused` (a node before 2026-11-24 only: the provider sent bytes and closed first: the session fee if still due; clients still accept it from such a node), `provider_unreachable`, `sidecar_failure` (released in full), `request_abandoned` (the abandon fee, or released in full when the deposit is charged for it), `evicted` (a connection closed for a newer setup, row 13: a framing-`"1.1"` request 1 without a ClientHello, else a race; released in full when the deposit is charged for it, else the abandon fee), `unattested` (a usage without an attestation: released), `not_started` (the sidecar never accepted it: released) |
 | `cost_msats` | what the credential paid for the request; never above `reserved_msats` |
 | `reserved_msats` | what was reserved for it (`request_ok.reserved_msats`) |
 | `balance_msats` | the credential's balance afterwards (`null` if the key is gone) |
@@ -2098,8 +2098,8 @@ and the cases all three clients run):
 | `settled_without_receipt` (only after C's own disclosure or `accept`) | what C's disclosure implies, at most max(abandon fee, session fee if still due) | what C's disclosure implies |
 | `unattested` | 0 | 0 |
 | `provider_refused` | the session fee if still due | never |
-| `provider_unreachable`, `sidecar_failure`, `evicted`, `not_started` | 0 | never |
-| `request_abandoned` | max(abandon fee, session fee if still due) | never |
+| `provider_unreachable`, `sidecar_failure`, `not_started` | 0 | never |
+| `request_abandoned`, `evicted` | max(abandon fee, session fee if still due) | never |
 
 "What C's disclosure implies" is the per-request table above, applied to what C itself disclosed: a
 refusal (`disclose_reset`) the session fee if still due; an error head 429/503/401/402/403 the session fee

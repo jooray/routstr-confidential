@@ -18,6 +18,10 @@
   * crypto/client `src/request-outcome.ts` (`REQUEST_OUTCOME_RULES`, `disclosureCeiling`,
     `requestOutcomeProblems`) and crypto/conformance/request-outcome-vectors.json.
 
+  Not modelled: the node's ordering of the deposit verdict and a settlement that is still writing
+  (`_h2_finish_deposit(decide=…)` reads the verdict under `state.lock`, 9015dde0): `endMoney` is sequential
+  (verdict, then finalization) and assumes the database writes succeed. That race is in `formal/tla/NodeMoney`.
+
   Amounts are `Nat` msat. Rates are `Nat` msat per 1000 tokens (the code uses floats; the abstraction keeps
   the order of every comparison, which is all the theorems use). Times are `Nat` milliseconds.
   Core Lean only; no axioms.
@@ -1131,6 +1135,20 @@ theorem evicted_request_pays_as_abandoned :
     endMoney 0 false (End.clientGone.obs true) (some ⟨r, left⟩) = (0, some (.requestAbandoned, 5000)) ∧
     endMoney 2000 true (End.evicted.obs true) (some ⟨r, fin⟩) = (2000, some (.evicted, 0)) := by
   decide
+
+/-- **An eviction never makes an accepted request cheaper than its client leaving, in general** (any
+fees, any deposit `D` held or not, first request or later). For a request in flight and not yet written in
+full, with no fault and no deposit charged for it yet, the deposit charge and the request's cost are the
+same whether the connection ended `evicted` or the client left; only the stated reason differs. With a
+deposit held both charge `D` and release the request; with none both keep the abandon fee. -/
+theorem evicted_never_cheaper (D : Nat) (dh : Bool) (r : Req) (fin : FinState)
+    (hrel : fin.released = false) (hfs : fin.failedSettlement = false) (hfl : fin.fault = none)
+    (heng : fin.engaged = true) (hdep : fin.depositForRequest = false) :
+    (endMoney D dh (End.evicted.obs true) (some ⟨r, { fin with evicted := true }⟩)).1 =
+      (endMoney D dh (End.clientGone.obs true) (some ⟨r, { fin with evicted := false }⟩)).1 ∧
+    ((endMoney D dh (End.evicted.obs true) (some ⟨r, { fin with evicted := true }⟩)).2.map (·.2)) =
+      ((endMoney D dh (End.clientGone.obs true) (some ⟨r, { fin with evicted := false }⟩)).2.map (·.2)) := by
+  cases dh <;> simp [endMoney, End.obs, depositVerdict, finalizeUnsettled, hrel, hfs, hfl, heng, hdep] <;> split <;> rfl
 
 /-- **A provoked 4xx settles at the abandon fee, 0 by default** (§8.4, "A request the provider answers"). A request whose body the
 provider rejects (a 400 for a malformed private part of the JSON body) is answered with an error head the
