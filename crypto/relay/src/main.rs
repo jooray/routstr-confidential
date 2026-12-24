@@ -901,6 +901,46 @@ struct AppState {
     h2_guard: H2Guard,
     /// Session counts for `GET /healthz`.
     stats: SessionStats,
+    /// Asked to stop (`drained`): no new session is set up.
+    stopping: std::sync::atomic::AtomicBool,
+}
+
+impl AppState {
+    fn stopping(&self) -> bool {
+        self.stopping.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+/// How long a sidecar asked to stop waits for its sessions to end. Below the
+/// ten seconds after which container runtimes kill a process by default.
+const STOP_LIMIT: std::time::Duration = std::time::Duration::from_secs(8);
+
+/// SIGTERM or SIGINT. Handled explicitly: as a container's first process a
+/// program without a handler ignores both.
+async fn stop_signal() -> std::io::Result<()> {
+    use tokio::signal::unix::{signal, SignalKind};
+    let (mut term, mut int) = (signal(SignalKind::terminate())?, signal(SignalKind::interrupt())?);
+    tokio::select! {
+        _ = term.recv() => {}
+        _ = int.recv() => {}
+    }
+    Ok(())
+}
+
+/// Refuse new sessions and return when no session is left, at the latest
+/// after `limit`. The sessions go on meanwhile (their proofs need `/zk`, so
+/// the server keeps serving). True when all of them ended.
+async fn drained(app: &AppState, limit: std::time::Duration) -> bool {
+    use std::sync::atomic::Ordering::SeqCst;
+    app.stopping.store(true, SeqCst);
+    let end = tokio::time::Instant::now() + limit;
+    while app.stats.tasks.load(SeqCst) > 0 {
+        if tokio::time::Instant::now() >= end {
+            return false;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    true
 }
 
 /// How many sessions are connected, armed (the joint key share is ready, no
@@ -910,6 +950,8 @@ struct SessionStats {
     active: Arc<std::sync::atomic::AtomicUsize>,
     armed: Arc<std::sync::atomic::AtomicUsize>,
     upstream: Arc<std::sync::atomic::AtomicUsize>,
+    /// Session tasks, from the socket to the end of its close (`drained`).
+    tasks: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 /// One unit of a `SessionStats` count, held while it applies.
@@ -1047,12 +1089,42 @@ async fn write_upstream(
     data: &[u8],
     deadline: Option<tokio::time::Instant>,
 ) -> Result<()> {
+    write_within(tcp_tx, data, deadline).await??;
+    Ok(())
+}
+
+/// The outer error is the time limit, the inner one the connection's.
+async fn write_within(
+    tcp_tx: &mut tokio::net::tcp::OwnedWriteHalf,
+    data: &[u8],
+    deadline: Option<tokio::time::Instant>,
+) -> Result<std::io::Result<()>> {
     let limit = tokio::time::Instant::now() + UPSTREAM_WRITE_TIMEOUT;
     let limit = deadline.map_or(limit, |d| d.min(limit));
     tokio::time::timeout_at(limit, tcp_tx.write_all(data))
         .await
-        .map_err(|_| anyhow!("upstream did not accept {} bytes before the write or session time limit", data.len()))??;
-    Ok(())
+        .map_err(|_| anyhow!("upstream did not accept {} bytes before the write or session time limit", data.len()))
+}
+
+/// Write a record after the connection head. False when the provider is gone
+/// (the write failed): the record did not go out in full, and nothing more
+/// may be written. That does not end the session. A provider that answers
+/// early and closes makes the next write fail (a reset) while its answer and
+/// its close still wait in the session's event queue: they decide what
+/// becomes of the request (`Ev::TcpClosed`), as when no write was in
+/// progress. An upstream that only stops reading (the time limit) is an error.
+async fn write_record(
+    tcp_tx: &mut tokio::net::tcp::OwnedWriteHalf,
+    data: &[u8],
+    deadline: Option<tokio::time::Instant>,
+) -> Result<bool> {
+    match write_within(tcp_tx, data, deadline).await? {
+        Ok(()) => Ok(true),
+        Err(e) => {
+            info!("the upstream took no more records: {e}");
+            Ok(false)
+        }
+    }
 }
 
 enum Ev {
@@ -1517,6 +1589,7 @@ async fn main() -> Result<()> {
         token_hash,
         h2_guard: H2Guard::new(h2_retry, fail_file.map(std::path::PathBuf::from)),
         stats: Default::default(),
+        stopping: Default::default(),
     });
 
     let app = router(state.clone());
@@ -1525,7 +1598,25 @@ async fn main() -> Result<()> {
 
     let listener = tokio::net::TcpListener::bind(&listen).await?;
     info!(%listen, token = state.token_hash.is_some(), "cu-sidecar listening");
-    axum::serve(listener, app).await?;
+    // Control frames are small and answered one by one: no Nagle delay.
+    let listener = axum::serve::ListenerExt::tap_io(listener, |tcp| {
+        let _ = tcp.set_nodelay(true);
+    });
+    tokio::select! {
+        served = async { axum::serve(listener, app).await } => served?,
+        stop = stop_signal() => {
+            stop?;
+            info!(sessions = state.stats.tasks.load(std::sync::atomic::Ordering::SeqCst), "asked to stop: no new sessions");
+            tokio::select! {
+                all = drained(&state, STOP_LIMIT) => info!(all_sessions_ended = all, "stopped"),
+                // Asked again: stop now.
+                _ = stop_signal() => info!("stopped at the second signal"),
+            }
+            // Not through the runtime's shutdown, which would wait for a
+            // garbling or a proof still running on a blocking thread.
+            std::process::exit(0);
+        }
+    }
     Ok(())
 }
 
@@ -1830,6 +1921,7 @@ struct Assembled {
 }
 
 async fn session_handler(socket: WebSocket, app: Arc<AppState>) {
+    let _task = Gauge::new(&app.stats.tasks);
     if let Err(e) = session_inner(socket, app).await {
         warn!(error = %e, "session ended with error");
     }
@@ -1900,6 +1992,11 @@ async fn session_inner(socket: WebSocket, app: Arc<AppState>) -> Result<()> {
         Err(_) => bail!("no setup within {}s", SETUP_TIMEOUT.as_secs()),
     };
     let setup: ClientMsg = serde_json::from_str(&first).map_err(|e| anyhow!("bad setup: {e}"))?;
+    if app.stopping() {
+        // Nobody's fault but the node's: it releases what the connection holds.
+        st.fault = Some("node");
+        bail!("the node is restarting; connect again in a moment");
+    }
     handle_setup(setup, &app, &shared, &to_client, &mut st)?;
     if st.h2.is_some() {
         // A connection carries many responses: each request has its own cap
@@ -2004,6 +2101,9 @@ async fn session_inner(socket: WebSocket, app: Arc<AppState>) -> Result<()> {
         .await
         .map_err(|_| anyhow!("connecting to {} timed out after {}s", app.upstream, UPSTREAM_CONNECT_TIMEOUT.as_secs()))?
         .with_context(|| format!("connecting to {}", app.upstream))?;
+    // Records are written as they are proven, often a small one after another:
+    // Nagle's algorithm would hold each back until the previous one is acknowledged.
+    let _ = tcp.set_nodelay(true);
     st.fault = None;
     st.code = None;
     st.dialed_at = Some(std::time::Instant::now());
@@ -2054,8 +2154,7 @@ async fn session_inner(socket: WebSocket, app: Arc<AppState>) -> Result<()> {
                     if reason == "upstream_closed" && h.client_frames_before_request() {
                         // No request yet, and the close may be the client's
                         // doing (a risky control record, a close right after
-                        // a client record, the provider's SETTINGS never
-                        // acknowledged): not §12.10 row 5.
+                        // a client record): not §12.10 row 5.
                         closed["after_client_frames"] = true.into();
                     }
                     let _ = to_client.send(Message::Text(closed.to_string().into()));
@@ -2337,23 +2436,11 @@ async fn session_inner(socket: WebSocket, app: Arc<AppState>) -> Result<()> {
                                 if st.released {
                                     bail!("π_WIN verified with nothing waiting for it");
                                 }
-                                let held = st.held.take().ok_or_else(|| anyhow!("π_WIN verified but no held body record"))?;
-                                st.released = true;
-                                // A failed write ends the connection without
-                                // `body_released`: the upstream never got a
-                                // complete request, so nothing is at stake.
-                                write_upstream(&mut tcp_tx, &held, st.deadline).await?;
-                                st.sent.update(&held);
-                                // The upstream has the full request: the node
-                                // treats the reservation as at stake from here.
-                                let _ = to_client.send(Message::Text(
-                                    serde_json::json!({"type":"body_released","n":1}).to_string().into(),
-                                ));
-                                let deadline_at = tokio::time::Instant::now() + SESSION_TIMEOUT;
-                                st.deadline = Some(deadline_at);
-                                deadline.as_mut().reset(deadline_at);
-                                info!("π_WIN verified; final body record released to the upstream");
-                                side(&mut st, "pi_win verified; final body record released".into());
+                                if release_final_record(&mut st, &to_client, &mut tcp_tx).await? {
+                                    let deadline_at = tokio::time::Instant::now() + SESSION_TIMEOUT;
+                                    st.deadline = Some(deadline_at);
+                                    deadline.as_mut().reset(deadline_at);
+                                }
                             }
                             "pi_c3s" => {
                                 if st.state == SessionState::Settled {
@@ -2416,7 +2503,12 @@ async fn session_inner(socket: WebSocket, app: Arc<AppState>) -> Result<()> {
     // Close the outbound queue so the sender task drains and flushes any last
     // frame (e.g. the explicit {type:"error"} abort) before the socket goes.
     drop(to_client);
-    let _ = tokio::time::timeout(std::time::Duration::from_secs(2), send_task).await;
+    let mut send_task = send_task;
+    if tokio::time::timeout(std::time::Duration::from_secs(2), &mut send_task).await.is_err() {
+        // The client reads nothing: do not leave the task (and up to the
+        // whole client budget of bytes) behind.
+        send_task.abort();
+    }
     // A session that ends in an error often ends while the client is still
     // sending (its body records, when the first one was refused). Closing the
     // socket over unread data resets the connection, and a reset can destroy
@@ -2522,6 +2614,9 @@ struct Session {
     /// Framing "1.1": when N last wrote the head or a body record to the
     /// upstream (`EARLY_ANSWER_WINDOW`).
     last_write: Option<std::time::Instant>,
+    /// Framing "1.1": a write to the upstream failed (`write_record`), so
+    /// nothing more is written; its close is about to be read.
+    write_dead: bool,
     /// The record completing the body, withheld from the upstream until π_WIN.
     held: Option<Vec<u8>>,
     /// SHA-256 of every byte written to the upstream (for the attestation).
@@ -3193,8 +3288,12 @@ async fn relay_body(
             }
             st.held = Some(r.bytes());
             info!("final body record held until π_WIN verifies");
+        } else if st.write_dead || !write_record(tcp_tx, &r.bytes(), st.deadline).await? {
+            // The provider is gone: the record is checked like any other,
+            // but it was not sent and counts nowhere as sent.
+            st.write_dead = true;
+            continue;
         } else {
-            write_upstream(tcp_tx, &r.bytes(), st.deadline).await?;
             st.sent.update(&r.bytes());
             st.last_write = Some(std::time::Instant::now());
         }
@@ -3254,6 +3353,31 @@ async fn write_head(
     // Body state completes it with the next bytes.
     st.held_client = held;
     Ok(())
+}
+
+/// Framing "1.1", π_WIN verified: write the held final body record and say
+/// so (`body_released`). False when the provider is gone: it never got a
+/// complete request, so nothing is released and nothing is claimed; its
+/// close, which follows in the event queue, finds the request not released.
+async fn release_final_record(
+    st: &mut Session,
+    to_client: &mpsc::UnboundedSender<Message>,
+    tcp_tx: &mut tokio::net::tcp::OwnedWriteHalf,
+) -> Result<bool> {
+    let held = st.held.take().ok_or_else(|| anyhow!("π_WIN verified but no held body record"))?;
+    if st.write_dead || !write_record(tcp_tx, &held, st.deadline).await? {
+        st.write_dead = true;
+        side(st, "pi_win verified; the provider is gone, final body record not written".into());
+        return Ok(false);
+    }
+    st.released = true;
+    st.sent.update(&held);
+    // The upstream has the full request: the node treats the reservation as
+    // at stake from here.
+    let _ = to_client.send(Message::Text(serde_json::json!({"type":"body_released","n":1}).to_string().into()));
+    info!("π_WIN verified; final body record released to the upstream");
+    side(st, "pi_win verified; final body record released".into());
+    Ok(true)
 }
 
 /// Whether `pending` starts with the canonical ClientHello for this
@@ -4590,7 +4714,7 @@ mod relay_log_tests {
 
 #[cfg(test)]
 mod head_release_tests {
-    use super::{write_head, Assembled, RelayLog, Session, SessionState};
+    use super::{relay_body, release_final_record, write_head, Assembled, RelayLog, Session, SessionState};
     use axum::extract::ws::Message;
     use tokio::io::AsyncReadExt;
     use tokio::sync::mpsc;
@@ -4646,6 +4770,52 @@ mod head_release_tests {
         let mut st2 = Session { head_proof_ok: true, state: SessionState::AwaitHead, ..Session::default() };
         write_head(&mut st2, &mut log, &to_client, &mut tx).await.unwrap();
         assert_eq!(st2.state, SessionState::AwaitHead);
+    }
+
+    /// Framing "1.1": the provider closes early (over unread bytes, so with a
+    /// reset) while the body is being written. The failed write ends nothing
+    /// and claims nothing: the body is still checked, its records count
+    /// nowhere as sent, the proven final record is not `body_released`, and
+    /// the time of the last real write stays.
+    #[tokio::test]
+    async fn a_body_write_to_a_provider_that_closed_early_is_no_error() {
+        let rec = |content: usize| {
+            let mut r = vec![23, 3, 3];
+            r.extend(((content + 17) as u16).to_be_bytes());
+            r.resize(5 + content + 17, 7);
+            r
+        };
+        for gone in [false, true] {
+            let (mut tx, peer) = pair().await;
+            let (to_client, mut from) = mpsc::unbounded_channel::<Message>();
+            let mut log = RelayLog::default();
+            let mut st = Session { state: SessionState::Body, body_len: 4200, suffix: "abcde".into(), ..Session::default() };
+            relay_body(&mut st, &mut log, &mut rec(20), &mut tx).await.unwrap();
+            let (sent, written_at) = (st.sent.hash(), st.last_write);
+            assert!(written_at.is_some() && !st.write_dead);
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            let _kept = if gone {
+                drop(peer);
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                None
+            } else {
+                Some(peer)
+            };
+            // Two more records in one go, then the suffix.
+            relay_body(&mut st, &mut log, &mut [rec(4000), rec(175)].concat(), &mut tx).await.unwrap();
+            relay_body(&mut st, &mut log, &mut rec(5), &mut tx).await.unwrap();
+            assert_eq!((st.write_dead, st.body_records, st.body_bytes), (gone, 4, 4200));
+            assert!(st.held.is_some());
+            assert_eq!(release_final_record(&mut st, &to_client, &mut tx).await.unwrap(), !gone);
+            assert_eq!(st.released, !gone);
+            assert_eq!(from.try_recv().is_ok(), !gone, "body_released only for a body that was written");
+            if gone {
+                assert_eq!((st.sent.hash(), st.last_write), (sent, written_at));
+                assert_eq!(log.client_app_records, 2, "the written record and the held one");
+                // The body is checked all the same.
+                assert!(relay_body(&mut st, &mut log, &mut rec(1), &mut tx).await.is_err());
+            }
+        }
     }
 }
 
@@ -4747,6 +4917,7 @@ mod hardening_tests {
             token_hash: None,
             h2_guard: H2Guard::new(H2_WITHDRAW_FOR, None),
             stats: Default::default(),
+            stopping: Default::default(),
         })
     }
 
@@ -4795,6 +4966,7 @@ mod hardening_tests {
             token_hash: None,
             h2_guard: H2Guard::new(H2_WITHDRAW_FOR, None),
             stats: Default::default(),
+            stopping: Default::default(),
         })
     }
 
@@ -4932,6 +5104,34 @@ mod hardening_tests {
         let addr = l.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(l, router(app)).await.unwrap() });
         addr
+    }
+
+    /// A sidecar asked to stop refuses a new session as the node's doing, lets
+    /// the live ones end, and waits for them no longer than the limit.
+    #[tokio::test]
+    async fn a_stopping_sidecar_refuses_setups_and_waits_for_its_sessions() {
+        use futures::SinkExt;
+        let app = app_state();
+        assert!(drained(&app, std::time::Duration::ZERO).await, "nothing to wait for");
+        app.stopping.store(false, std::sync::atomic::Ordering::SeqCst);
+        let addr = serve(app.clone()).await;
+        let url = format!("ws://{addr}/session");
+        let (live, _) = tokio_tungstenite::connect_async(url.as_str()).await.unwrap();
+        while app.stats.tasks.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        let t = std::time::Instant::now();
+        assert!(!drained(&app, std::time::Duration::from_millis(200)).await, "a live session holds it until the limit");
+        assert!(t.elapsed() < std::time::Duration::from_secs(5));
+        // The session that connected before the stop but sets up after it.
+        let mut ws = live;
+        let setup = format!(r#"{{"type":"setup","v":3,"http":"1.1","nonce_c":"{}"}}"#, "ab".repeat(32));
+        ws.send(tokio_tungstenite::tungstenite::Message::Text(setup.into())).await.unwrap();
+        let e = error_frame(&mut ws).await;
+        assert_eq!(e["fault"], "node", "{e}");
+        assert!(e["reason"].as_str().unwrap().contains("restarting"), "{e}");
+        drop(ws);
+        assert!(drained(&app, std::time::Duration::from_secs(10)).await);
     }
 
     /// The `error` frame a session ends with (other frames before it are skipped).
@@ -5142,7 +5342,7 @@ mod hardening_tests {
         // A framing the offer does not list.
         let mut offer = (*app.offer).clone();
         offer.http = vec!["1.1".into()];
-        let only11 = Arc::new(AppState { offer: Arc::new(offer), key: app.key.clone(), host: app.host.clone(), upstream: app.upstream.clone(), signer: app.signer.clone(), runs_dir: app.runs_dir.clone(), runs_keep: app.runs_keep, node_settles: false, sessions: StdMutex::new(HashMap::new()), slots: app.slots.clone(), max_body: app.max_body, token_hash: None, h2_guard: H2Guard::new(H2_WITHDRAW_FOR, None), stats: Default::default() });
+        let only11 = Arc::new(AppState { offer: Arc::new(offer), key: app.key.clone(), host: app.host.clone(), upstream: app.upstream.clone(), signer: app.signer.clone(), runs_dir: app.runs_dir.clone(), runs_keep: app.runs_keep, node_settles: false, sessions: StdMutex::new(HashMap::new()), slots: app.slots.clone(), max_body: app.max_body, token_hash: None, h2_guard: H2Guard::new(H2_WITHDRAW_FOR, None), stats: Default::default(), stopping: Default::default() });
         assert!(run_setup(&only11, setup("2", serde_json::json!({}))).is_err());
         // Withdrawn: refused as the provider's fault.
         for _ in 0..H2_FAILS_TO_WITHDRAW {

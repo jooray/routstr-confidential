@@ -54,6 +54,10 @@ the arithmetic. `expect` is one of (H is the framing, "2" or "1.1"):
                                 (`provider_unreachable`, `sidecar_failure`, `not_started`)
   received:H                    request 1 is written in full and the client disappears: the
                                 reservation is charged, the deposit released (`request_received`)
+  stopping:H                    the node itself is told to stop (SIGTERM) once request 1 is written in
+                                full: the reservation and the deposit are released in full
+                                (`node_stopping`). The server may close the socket before the last
+                                frame, so the client need not have been told; what it was told must agree
   setup-refused:<status>:<regex>  the setup is refused before the sidecar is dialed: nothing reserved
   legacy                        a protocol-v2 socket gets `error` 426 `upgrade_required`
   evicted:<count>:<gone>:<kept>  the case's armed connection, held unused, is closed for a newer
@@ -210,9 +214,30 @@ def chat_reservations(model, max_tokens):
         rates = (o.get("price_list") or {}).get(model)
         if not rates or not limit:
             continue
-        bound = math.ceil((limit * max(rates["in"], rates.get("cache_write", 0.0)) + (max_tokens + MARGIN) * rates["out"]) / 1000)
-        outv.add(bound + ABANDON)
+        outv.add(reservation_usage(rates, limit, max_tokens + MARGIN) + ABANDON)
     return outv
+
+
+def reservation_usage(entry, limit, out_tokens):
+    """The dearest a request can be at a price entry's rates: with `tiers` the
+    largest over the entry's own and each tier's, each with the longest prompt
+    those rates cover (§12.10)."""
+    tiers = entry.get("tiers") or []
+    longest = [t["above"] for t in tiers] + [limit]
+    return max(
+        math.ceil((top * max(r["in"], r.get("cache_write", 0.0)) + out_tokens * r["out"]) / 1000)
+        for r, top in zip([entry] + tiers, longest)
+    )
+
+
+def rates_for(entry, prompt):
+    """The rates a receipt names (§12.8): the last tier whose threshold the
+    prompt passes, with its `above`, else the entry's own."""
+    rates = {k: v for k, v in entry.items() if k != "tiers"}
+    for t in entry.get("tiers") or []:
+        if t["above"] < prompt:
+            rates = t
+    return rates
 
 
 def usage_cost(rates, usage):
@@ -295,7 +320,9 @@ def check_request(r, status=200):
                 dev.append(f"{tag}: an image request ran a usage proof")
     else:
         rates = rec.get("rates") or {}
-        if rates not in [(o.get("price_list") or {}).get(rec.get("model")) for o in offers]:
+        prompt = ((rec.get("usage") or {}).get("usage") or {}).get("prompt_tokens") or 0
+        entries = [(o.get("price_list") or {}).get(rec.get("model")) for o in offers]
+        if rates not in [rates_for(e, prompt) for e in entries if e]:
             dev.append(f"{tag}: the receipt's rates are not the signed offer's")
         # The receipt names the requested (public) id and, where the offer's
         # upstream_models lists it, the provider's id the suffix pinned.
@@ -443,6 +470,25 @@ elif kind == "received":
     if res and res[-1] not in chat_reservations(ctx["model"], ctx["max_tokens"]):
         dev.append(f"reserved {res[-1]}, expected one of {sorted(chat_reservations(ctx['model'], ctx['max_tokens']))}")
     charges.append(res[-1] if res else 0)
+elif kind == "stopping":
+    sid = sids[0] if sids else None
+    res = reserved.get(((sid or "")[:12], 1)) or []
+    evidence += f" {money()} reserved={res}"
+    if not sid or not res:
+        dev.append("request 1 was never reserved")
+    if "<- body_released" not in err:
+        dev.append("the client did not see body_released")
+    if settled:
+        dev.append("the request was settled")
+    # The node's own log, not only the balance: a restarted node also gives
+    # back what a crash left reserved.
+    if len(aborted) != 1 or not str(aborted[0]).startswith("released"):
+        dev.append(f"the reservation was not released by the stopping node (node: {aborted})")
+    if deposit_of(sid) != [("released", "node_stopping", DEP)]:
+        dev.append(f"the deposit was not released for /node_stopping/ (node: {deposits})")
+    told_req = re.search(r"request outcome: n=1 outcome=(\w+) reason=(\w+) cost_msats=(\d+) .*signed=(\w+)", out)
+    if told_req and told_req.groups() != ("released", "node_stopping", "0", "true"):
+        dev.append(f"the client was told another outcome of request 1: {told_req.groups()}")
 elif kind == "settled":
     http, kinds, flags = (rest.split(":") + ["", ""])[:3]
     want_kinds = kinds.split(",")
@@ -697,6 +743,9 @@ else:  # attack
 
 # The driver held the node's deposit outcome to the signed terms (§12.10).
 deviations = [l[len("DEPOSIT_DEVIATION "):] for l in out.splitlines() if l.startswith("DEPOSIT_DEVIATION ")]
+if kind == "stopping":
+    # Its socket may be closed before the last frame; nothing else is excused.
+    deviations = [d for d in deviations if "without the node's last frame" not in d]
 if deviations:
     dev.append(f"the driver reports a deposit outcome off the signed terms: {deviations[0][:200]}")
 

@@ -3,7 +3,7 @@
 // that `test/receipt-check.ts` can run it offline.
 
 import type { ImageTerms } from './ctx.ts'
-import { maxUsageCharge, pinnedModel } from './offer.ts'
+import { maxUsageCharge, pinnedModel, ratesFor, tokenCount } from './offer.ts'
 import { shown } from './term.ts'
 
 /** The offer terms a receipt is checked against (read when a receipt is checked). */
@@ -49,6 +49,22 @@ export function signedContextLength(offer: any, model: string): number | undefin
   return Number.isSafeInteger(v) && v > 0 ? v : undefined
 }
 
+/** A rate of the signed offer as a non-negative number (else 0). */
+const rate = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0)
+
+/**
+ * The most a chat request can cost at a price entry's rates (msat, no fee):
+ * a prompt of `limit` tokens at the dearer of `in` and `cache_write`, and
+ * `outTokens` of output. With `tiers` (§12.10) the largest over the entry's
+ * own rates and each tier's, each with the longest prompt those rates cover
+ * (a dear output rate below a threshold can cost more than the tier above it).
+ */
+export function reservationUsage(entry: any, limit: number, outTokens: number): number {
+  const tiers: any[] = (Array.isArray(entry.tiers) ? entry.tiers : []).filter((t: any) => t.above < limit)
+  const ranges = [entry, ...tiers].map((r, i) => ({ r, longest: i < tiers.length ? tiers[i].above : limit }))
+  return Math.max(...ranges.map(({ r, longest }) => Math.ceil((longest * Math.max(rate(r.in), rate(r.cache_write)) + outTokens * rate(r.out)) / 1000)))
+}
+
 /**
  * The most an honest node reserves for a chat request on this offer (msat),
  * by its formula (§12.10) from signed numbers only: the offer's
@@ -63,15 +79,11 @@ export function reservationCeiling(offer: any, model: string, maxTokens: number,
   const rates = offer?.price_list && Object.hasOwn(offer.price_list, model) ? offer.price_list[model] : undefined
   const limit = signedContextLength(offer, model)
   if (!rates || limit === undefined || !(depositMsat > 0)) return undefined
-  const rate = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0)
-  const inRate = Math.max(rate(rates.in), rate(rates.cache_write))
-  const outRate = rate(rates.out)
-  if (!inRate || !outRate || !(maxTokens > 0)) return undefined
+  if (!Math.max(rate(rates.in), rate(rates.cache_write)) || !rate(rates.out) || !(maxTokens > 0)) return undefined
   const count = (v: unknown) => (Number.isSafeInteger(v) && (v as number) > 0 ? (v as number) : 0)
   const margin = count(offer.reserve_margin_tokens)
   const fee = Math.max(count(offer.session_fee_msat), count(offer.abandon_fee_msat))
-  const usage = Math.ceil((limit * inRate + (maxTokens + margin) * outRate) / 1000)
-  return Math.max(usage, depositMsat) + fee
+  return Math.max(reservationUsage(rates, limit, maxTokens + margin), depositMsat) + fee
 }
 
 /**
@@ -148,6 +160,16 @@ export function makeReceiptChecker(label: string, terms: () => ReceiptTerms): (r
       const rates = offer?.price_list?.[q.model]
       if (!rates) throw new Error(`the signed offer does not price ${shown(q.model)}`)
       bound = maxUsageCharge(rates, q.usage ?? {}) + feeDue
+      // The receipt says which rates it billed: those the prompt's length
+      // selects in the signed offer, `above` naming the tier (§12.8).
+      if (receipt.rates !== undefined) {
+        const want = ratesFor(rates, tokenCount(q.usage?.prompt_tokens))
+        const named = receipt.rates ?? {}
+        const tier = want === rates ? undefined : want.above
+        if ((named.above ?? undefined) !== tier || named.in !== want.in || named.out !== want.out) {
+          throw new Error(`receipt ${q.n} names the rates in=${shown(named.in)} out=${shown(named.out)} above=${shown(named.above)}, the signed offer's for this prompt are in=${want.in} out=${want.out} above=${tier ?? 'none'}`)
+        }
+      }
     }
     if (held < bound) {
       if (Number.isSafeInteger(cost) && cost > held) throw new Error(`receipt ${q.n} charges ${shown(cost)} msats, more than the ${held} the node announced as reserved`)

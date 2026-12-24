@@ -3,6 +3,9 @@
   (`Routstr.Money.rule`, `disclosureCeiling`, `ceilingFor`) and a port of the remaining checks of
   crypto/client/src/request-outcome.ts `requestOutcomeProblems`.
 
+  It also runs the `usage` and `reservation` cases of crypto/conformance/price-tier-vectors.json against
+  `usageCost` and `usageBound` (§12.1 `tiers`, §12.10).
+
   Check: cd formal && lake build Routstr.Money && lake env lean test/MoneyVectors.lean
 -/
 import Lean
@@ -23,6 +26,7 @@ def reasonOf : String → Option Reason
   | "evicted" => some .evicted
   | "request_abandoned" => some .requestAbandoned
   | "not_started" => some .notStarted
+  | "node_stopping" => some .nodeStopping
   | _ => none
 
 def ceilName : Option Ceil → String
@@ -32,7 +36,7 @@ def ceilName : Option Ceil → String
 
 def allReasons : List (String × Reason) :=
   ["request_received", "settlement_failed", "settled_without_receipt", "unattested", "provider_refused",
-   "provider_unreachable", "sidecar_failure", "evicted", "request_abandoned", "not_started"].filterMap
+   "provider_unreachable", "sidecar_failure", "evicted", "request_abandoned", "not_started", "node_stopping"].filterMap
     fun s => (reasonOf s).map (s, ·)
 
 def str? (j : Json) (k : String) : Option String := (j.getObjVal? k).toOption >>= fun v => v.getStr?.toOption
@@ -121,10 +125,67 @@ def problems (o : Json) (signed : Bool) (c : Json) : List String := Id.run do
       if !evictedFrame && rsn == some .evicted then p := p ++ ["is not `closed` `evicted`"]
     return p
 
+def tiersPath : System.FilePath := "../crypto/conformance/price-tier-vectors.json"
+
+def nat? (j : Json) (k : String) : Option Nat := toNat? (int? j k)
+
+def ratesOf (j : Json) : Option Rates := do
+  pure ⟨← nat? j "in", ← nat? j "cache_write", ← nat? j "cached_in", ← nat? j "out"⟩
+
+/-- A `price_list` entry of the vectors as the model's terms (`minReq` 0: the vectors give the ceil term). -/
+def termsOf (e : Json) (L maxTokens margin : Nat) : Option ChatTerms := do
+  let R ← ratesOf e
+  let tiers ← match (e.getObjVal? "tiers").toOption with
+    | none => pure []
+    | some ts => do
+      let arr ← ts.getArr?.toOption
+      arr.toList.mapM fun t => do pure (Tier.mk (← nat? t "above") (← ratesOf t))
+  pure ⟨L, R.rin, R.rcw, R.rcached, R.rout, maxTokens, margin, 0, tiers⟩
+
+/-- The `usage` and `reservation` cases of the price-tier vectors. Returns (checked, bad). -/
+def tierCases : IO (Nat × Nat) := do
+  let j ← IO.ofExcept (Json.parse (← IO.FS.readFile tiersPath))
+  let entries ← IO.ofExcept (j.getObjVal? "entries")
+  let mut ok := 0
+  let mut bad := 0
+  for c in (← IO.ofExcept (j.getObjVal? "usage" >>= Json.getArr?)) do
+    let name := (str? c "name").getD "?"
+    let ename := (str? c "entry").getD "?"
+    let e ← IO.ofExcept (entries.getObjVal? ename)
+    let u := (obj? c "usage").getD Json.null
+    let det := obj? u "prompt_tokens_details"
+    let usage : Usage := ⟨(nat? u "prompt_tokens").getD 0, (nat? u "completion_tokens").getD 0,
+      (det.bind (nat? · "cached_tokens")).getD 0, (det.bind (nat? · "cache_creation_input_tokens")).getD 0⟩
+    match termsOf e 0 0 0 with
+    | none => IO.println s!"BAD ENTRY {name}"; bad := bad + 1
+    | some t =>
+      let want := nat? c "cost_msats"
+      -- the tier that applies: the rates the model selects are the tier's with that `above`, else the entry's
+      let wantRates : Option Rates := match toNat? (int? c "tier_above") with
+        | none => some t.own
+        | some a => (t.tiers.find? (·.above == a)).map (·.rates)
+      if some (usageCost t usage) == want && some (t.ratesFor usage.prompt) == wantRates then ok := ok + 1
+      else
+        bad := bad + 1
+        IO.println s!"USAGE MISMATCH {name}: want {want}, lean {usageCost t usage}"
+  for c in (← IO.ofExcept (j.getObjVal? "reservation" >>= Json.getArr?)) do
+    let name := (str? c "name").getD "?"
+    let e ← IO.ofExcept (entries.getObjVal? ((str? c "entry").getD "?"))
+    match termsOf e ((nat? c "context_length").getD 0) ((nat? c "max_tokens").getD 0) ((nat? c "margin").getD 0) with
+    | none => IO.println s!"BAD ENTRY {name}"; bad := bad + 1
+    | some t =>
+      if some (usageBound t) == nat? c "usage_msats" && decide (TiersOK t) then ok := ok + 1
+      else
+        bad := bad + 1
+        IO.println s!"RESERVATION MISMATCH {name}: want {nat? c "usage_msats"}, lean {usageBound t}"
+  return (ok, bad)
+
 def main : IO UInt32 := do
+  let (tierOk, tierBad) ← tierCases
+  IO.println s!"price tiers: {tierOk} usage and reservation cases agree, {tierBad} do not"
   let txt ← IO.FS.readFile vectorsPath
   let j ← IO.ofExcept (Json.parse txt)
-  let mut bad : Nat := 0
+  let mut bad : Nat := tierBad
   -- 1. The rules table of the vectors = `Routstr.Money.rule`.
   let rules ← IO.ofExcept (j.getObjVal? "rules")
   for (name, r) in allReasons do

@@ -113,6 +113,10 @@ current one, and a framing withdrawn meanwhile does not end a live connection (�
    (handshake, ALPN, connection head, the provider closing), C marks `("2", node)` bad for 10 minutes and
    serves the request on `"1.1"` on the same node, when the offer lists it. After a body was released the
    v2 rule holds: no retry elsewhere.
+   A connection lost before C sent its ClientHello, without a word from the node (C's own network, a
+   timeout, a 2PC or proof channel that broke), is not such a failure: N dials the provider only for the
+   ClientHello, so nothing was learned about its HTTP/2. C marks nothing bad and MAY open one more
+   connection of the same framing. A refusal by N (a status, a `code`, a `fault`) falls back as above.
 4. A client MAY be configured to use only one framing (`confidential.http: "2" | "1.1" | "auto"`, default
    `auto`).
 
@@ -644,14 +648,17 @@ like any other: after `body_released`, the whole reservation. C therefore proves
   reset, and that frame stops the walk. The `RST_STREAM` form counts only when the record holding its
   last byte is `S_k` or later: a reset that arrived earlier, even after `request_ok`, is the reset of a
   stream the provider had not seen (RFC 9113 §5.1), which it may still answer once the request comes, so
-  it refuses nothing (`error`; the request is then settled by its answer or abandoned).
+  it refuses nothing (`error`; the request is then settled by its answer or abandoned). What remains: a
+  provider that breaks RFC 9113 and resets the idle stream while the request's first record is on its way
+  is indistinguishable from one that refused it. Should it then answer after all, C pays that answer as a
+  refusal; N cannot tell the two apart.
 - **Before any record of the request was written** (`S_k` unset: C saw the refusal before it released
   anything, or the proofs of its records were still running), only the GOAWAY form counts (a provider
   cannot reset a stream it never saw), `i` is any record N still holds, and N fixes the request's
   interval, empty, at the disclosure. None of the request's records is written after a disclosed refusal.
   And the GOAWAY counts only if **N received it within the GOAWAY window**: less than
   `W = min(30 s, h2.idle_secs / 4)` after N sent `request_ok`, and less than `h2.idle_secs` after N's last
-  write to the provider (the head or a client record). The times are N's own observations, the record
+  write to the provider of the head or of a request record (control records do not count, as below). The times are N's own observations, the record
   holding the GOAWAY's last byte is the one judged, and a later GOAWAY is refused (`error`; the request
   then ends as §12.10 row 9 says). Why: a provider ends an idle connection no sooner than
   `h2.idle_secs` after its last activity (H5; the node's `idle_timeout_s` is at most that), so a GOAWAY
@@ -1402,7 +1409,7 @@ the v2 offer had, unchanged in meaning:
 | `head_template` | framing `"1.1"`: the request head of a chat request, `{LEN}` for the body length |
 | `suffix_keys` | the JSON keys the chat suffix pins (the keys of the `chat` block, which the sidecar checks against each other at startup) |
 | `chat` | the chat suffix block (docs/CHAT-SUFFIX.md), when the sidecar's offer has one |
-| `price_list` | the chat models served confidentially, by public id, with their rates (msat per 1000 tokens) |
+| `price_list` | the chat models served confidentially, by public id, with their rates `{"in","cached_in","cache_write","out"[,"tiers"]}` (msat per 1000 tokens; `tiers` below) |
 | `mints` | the Cashu mints the node accepts |
 | `session_fee_msat`, `abandon_fee_msat`, `rate_surcharge_pct` | each only when above 0 (§8.3) |
 | `reserve_margin_tokens` | completion tokens reserved beyond `max_tokens` (§12.10), only when above 0 (node setting `CONFIDENTIAL_RESERVE_MARGIN_TOKENS`, default 16) |
@@ -1452,6 +1459,20 @@ The chat suffix of a request for model `m` pins `upstream_models[m]` when presen
 (docs/CHAT-SUFFIX.md); the client renders it from the offer its request names and compares it with
 `request_ok.suffix`. The sidecar's `model_allowlist` names provider ids (what the sidecar sees). Image
 models are keyed by the provider's id in `images.price_list` already and are not listed.
+
+**`tiers`** (N, optional, in an entry of `price_list`): the rates of long prompts, for a provider that bills a
+whole request at higher rates once its prompt passes a threshold.
+`[{"above":<tokens>,"in","cached_in","cache_write","out"}, …]`, 1 to 4 entries, `above` a strictly increasing
+integer, each entry with all four rates (finite, not negative, the surcharge included like the entry's own).
+**The rates of a request** with `prompt_tokens` = `p` (the provider's count, cached reads and cache writes
+included) are those of the last tier with `above` < `p`, for all its tokens, output included; with no such
+tier they are the entry's own. `p` = `above` is still the lower rate. An entry has `tiers` only when
+`context_lengths` names the model, and every `above` is below that number (a tier no prompt can reach is left
+out, and so is one whose rates equal those before it). `above` MUST be at least 32 000: an ordinary conversation is billed at the entry's own rates, the ones a
+client shows first. N leaves a model whose tiers break a rule out of `price_list` (and logs it); C MUST refuse
+an offer that breaks one, and SHOULD show the user the threshold and the higher rates. The reservation covers
+the dearest reachable tier (§12.10). A client that does not know `tiers` computes a lower ceiling and refuses
+the reservation before it sends any record of the request.
 
 **Connection-level fields** of an offer: `v`, `twopc`, `upstream_host`, `head_template`, `chat`, `h2`,
 `connection_deposit_msat`, `idle_timeout_s`, `evict_unused_after_s`, and the `images` block without its
@@ -1839,7 +1860,7 @@ receipt's canonical JSON, the text the node signed (`sig`: BIP-340 over its SHA-
 | `cost_msats` | always | what the request was charged |
 | `reserved_msats` | always | what was reserved for it; C refuses a receipt whose value differs from `request_ok.reserved_msats` (when that named one) |
 | `balance_msats` | always | the credential's balance after the charge (`null` if the key is gone) |
-| `rates` | chat | the frozen rates `{"in","cached_in","cache_write","out"}`, msat per 1000 tokens |
+| `rates` | chat | the frozen rates the request was billed at `{"in","cached_in","cache_write","out"}`, msat per 1000 tokens; with `"above"` when they are those of a tier (§12.1). The entry's own for a settlement without token counts (an error head, a refusal, a usage event that lacks them) |
 | `kind:"images"`, `variant`, `count`, `msat_per_image` | images | the frozen variant and price (no `rates`) |
 | `session_fee_msat` | when this request owed it | the offer's session fee; absent (0) after the connection's first settlement, and when the offer has none |
 | `abandon_fee_msat` | when the offer has one | the offer's abandon fee (never below the session fee) |
@@ -1867,6 +1888,13 @@ After a settled 2xx a framing-`"2"` connection is READY again. Otherwise the con
 | `upstream_closed` | the provider closed an open connection with no request in flight; `"after_client_frames": true` on a connection that carried no request when the close may be C's doing (not row 5 of 12.10): C had control frames written that the provider did not ask for (the connection's first SETTINGS ACK and a PING ACK that follows a server record, which may answer the provider's PING, are not such frames: a provider asks for the one and ignores the other unasked); or the close came less than 10 s after S wrote any record of C, these two included (π_WIN proves a record's ciphertext, not its GCM tag, so any record of C can be one the provider rejects and closes on at once) |
 | `evicted` | node only: a newer setup took the slot of this connection (§8.4): an idle, used one (no deposit held), or, with `"unused": true`, one with no settled request past the minimum age (its deposit charged, `evicted`; §12.10 row 13) |
 | `ended` | node only: neither side had a last word (the sidecar's socket ended or was closed by the node without a `closed` or `error`); sent with or without a deposit outcome |
+
+`S → N → C  {"type":"upstream_lost","n"}` (framing `"2"`): a notice, not an end. The provider closed its TCP
+connection after request `n` was released in full and before C disclosed anything of its answer. S cannot read
+the records, so it cannot say whether the answer is complete, only that no more will come. C reads the records
+it already has and discloses the answer if they complete it; otherwise it stops waiting and leaves. It changes
+no charge (§12.10). A client that does not know it ignores it and waits out its own time limit. (In framing
+`"1.1"` the attestation goes out at that moment and ends the wait.)
 
 `N → C  {"type":"error","reason"[,"status"][,"code"][,"fault"]}` and the socket closes: every protocol
 violation and failed proof. `fault` is `"upstream"` (the provider could not be reached or did not behave as
@@ -1955,8 +1983,9 @@ request the sidecar or N refused (`request_refused`) has none; neither has a req
 | accepted, the connection ends before `body_released` (a failed π_WIN, the client leaves, the time limit, an eviction) | released; the abandon fee is kept, except when the deposit is charged for it (below). An evicted request states `evicted`: released in full when the deposit was charged for it, else (no deposit held, `connection_deposit_msat` 0) the abandon fee, so that a client closing its own connection with a newer setup never pays less than by leaving it |
 | accepted, the connection ends before `body_released` with the sidecar's `fault` (`"upstream"`, `"node"`) or with its socket lost | released in full: not the client's doing |
 | before `body_released`, the provider closed (`upstream_closed_early`) and no answer was disclosed within 60 s (§5.4.2), whatever `response_bytes` and `client_caused` say | as an accepted request the client left: released; the abandon fee is kept, or the deposit is charged for it |
-| after `body_released` with no settlement | charged in full |
-| settled 2xx | usage at the frozen rates (chat) or `msat_per_image × count` (images), plus the session fee if still due |
+| N itself stops in an orderly way (a restart, an update) before the request's settlement began, before or after `body_released` | released in full (`node_stopping`): the client cannot cause it, and N bears what the provider bills. A crash of N is not this row |
+| after `body_released` with no settlement, for any other reason | charged in full |
+| settled 2xx | usage at the frozen rates (chat; the tier its `prompt_tokens` select, §12.1) or `msat_per_image × count` (images), plus the session fee if still due |
 | settled chat 2xx whose usage event lacks `prompt_tokens` or `completion_tokens` as non-negative integers | charged its reservation |
 | settled with a settlement of the wrong kind for the request (a flat image settlement of a chat request or for another model; token usage on an image request) | charged its reservation |
 | the settlement could not be written (the node's billing write failed) | after `body_released`: charged its reservation; before it (a disclosed error head or refusal): released in full. No receipt; the connection ends with the node's `error` (500, `settlement_failed`, `fault: "node"`, §12.9) and the deposit row 6 |
@@ -1970,7 +1999,10 @@ its `price_list` entry (`in`, `cache_write`, `out`, msat per 1000 tokens), `max_
 `margin` the offer's `reserve_margin_tokens`:
 `max(min_request_msat, ⌈(L · max(in, cache_write) + (max_tokens + margin) · out) / 1000⌉)` + max(session
 fee if still due, abandon fee). `L` is the signed number, frozen with the rates: a later change of the
-node's catalogue does not move a reservation on that offer. Without an entry the node uses its catalogue's
+node's catalogue does not move a reservation on that offer. When the entry has `tiers` (§12.1), the
+`⌈…⌉` term is the largest over the entry's own rates and each tier's, with `L` replaced by the longest prompt
+those rates cover: the first tier's `above` for the entry's own, the next tier's `above` for a tier, `L` for
+the last. Without an entry the node uses its catalogue's
 context length, or, with none, the model's maximum cost. A client that bounds `reserved_msats` (refusing
 before any record of the request is sent) computes the bound from the signed `L` only, never from
 `/v1/models`, and only where the offer has an entry for the model. It allows for `min_request_msat` (not
@@ -1996,6 +2028,16 @@ settled request, first matching row:
 | 11 | `head_written` not reached within 600 s | **charged** | `setup_timeout` |
 | 12 | anything else: the client left, a failed handshake or π_NK, a protocol error, the provider closing during the handshake or after the client's control frames (`after_client_frames`), only refused requests | **charged** | `unused` |
 | 13 | a newer setup closed the connection under slot pressure while it had no settled request (§8.4; `closed` `evicted`, `"unused": true`). Checked after rows 1 to 8 and before rows 9 to 12; a request in flight (not yet written in full) is released in full (with no deposit held it keeps the abandon fee, above) | **charged** | `evicted` |
+| 14 | N itself stops in an orderly way. Checked after rows 1 and 2, before every other row | released | `node_stopping` |
+
+**Row 14.** N ends its connections before it closes C's sockets: the last frame is an `error` with status 503
+and `fault: "node"`, with the outcomes of what was held. A settlement that already began finishes first and
+decides instead. After a crash of N nothing is charged either: the deposit and the request are released when
+their lease lapses, with no signed outcome.
+
+**C is gone, S still speaks.** Frames S sent before it saw N close its socket still count when C has left: a
+`body_released` or a `usage` among them decides the request. The reasons `settlement_failed` and `unattested`
+stand also when N can write the outcome only at the connection's end.
 
 A node before 2026-11-23 released the deposit of an evicted connection whose address held fewer than its
 threshold (`evicted_released`, with `evicted.charge_from`); current clients accept that outcome from such a
@@ -2068,7 +2110,7 @@ outcome:
 | `v` | `1`, the format |
 | `sid`, `http`, `n` | the connection, its framing, the request |
 | `outcome` | `"charged"` when `cost_msats` > 0, else `"released"` |
-| `reason` | `request_received` (written in full, no settlement: the reservation), `settlement_failed` (the billing write failed: the reservation after `body_released`, released in full before it), `settled_without_receipt` (charged what its settlement says, but the deposit could not be released, so N sent no receipt; only after C disclosed the answer, before or after `body_released`, and never more than that disclosure costs by the per-request table above: before `body_released` only an error head or a refusal settles, at most the abandon fee; after it a 5xx error head may cost the reservation), `provider_refused` (a node before 2026-11-24 only: the provider sent bytes and closed first: the session fee if still due; clients still accept it from such a node), `provider_unreachable`, `sidecar_failure` (released in full), `request_abandoned` (the abandon fee, or released in full when the deposit is charged for it), `evicted` (a connection closed for a newer setup, row 13: a framing-`"1.1"` request 1 without a ClientHello, else a race; released in full when the deposit is charged for it, else the abandon fee), `unattested` (a usage without an attestation: released), `not_started` (the sidecar never accepted it: released) |
+| `reason` | `request_received` (written in full, no settlement: the reservation), `settlement_failed` (the billing write failed: the reservation after `body_released`, released in full before it), `settled_without_receipt` (charged what its settlement says, but the deposit could not be released, so N sent no receipt; only after C disclosed the answer, before or after `body_released`, and never more than that disclosure costs by the per-request table above: before `body_released` only an error head or a refusal settles, at most the abandon fee; after it a 5xx error head may cost the reservation), `provider_refused` (a node before 2026-11-24 only: the provider sent bytes and closed first: the session fee if still due; clients still accept it from such a node), `provider_unreachable`, `sidecar_failure` (released in full), `request_abandoned` (the abandon fee, or released in full when the deposit is charged for it), `evicted` (a connection closed for a newer setup, row 13: a framing-`"1.1"` request 1 without a ClientHello, else a race; released in full when the deposit is charged for it, else the abandon fee), `unattested` (a usage without an attestation: released), `node_stopping` (N stops in an orderly way: released in full), `not_started` (the sidecar never accepted it: released) |
 | `cost_msats` | what the credential paid for the request; never above `reserved_msats` |
 | `reserved_msats` | what was reserved for it (`request_ok.reserved_msats`) |
 | `balance_msats` | the credential's balance afterwards (`null` if the key is gone) |
@@ -2097,6 +2139,7 @@ and the cases all three clients run):
 | `settlement_failed` | 0 | the reservation |
 | `settled_without_receipt` (only after C's own disclosure or `accept`) | what C's disclosure implies, at most max(abandon fee, session fee if still due) | what C's disclosure implies |
 | `unattested` | 0 | 0 |
+| `node_stopping` | 0 | 0 |
 | `provider_refused` | the session fee if still due | never |
 | `provider_unreachable`, `sidecar_failure`, `not_started` | 0 | never |
 | `request_abandoned`, `evicted` | max(abandon fee, session fee if still due) | never |
@@ -2202,3 +2245,4 @@ is never row 4: that row needs the sidecar's socket to end while the client's is
 | 2026-12-08, from an independent review of the Lean formalization (wire change: `head_written.since_answer_ms`, `request_refused.node_fault`): N counts a connection's first idle time from the provider's first byte, not from `head_written`, so a client holding `release_head` back cannot make the provider's idle close come first (row 5); a provider close while a `request` of C waits for or is in its reservation is not row 5; S handles a disclosure that overtook the client records' π_WIN before writing any further record (a refused request got its records and `body_released` written first); an evicted request with no deposit held keeps the abandon fee (reason `evicted`; the clients' ceiling for `evicted` is the abandon fee); a database failure under a request or its credential check is the node's (row 6); C judges row 6 by `node_fault`; provider requirement H12 (an idle connection whose PINGs go unanswered stays open) | §5.6, §8.2, §12.4, §12.5, §12.8, §12.10 |
 | no wire change (2026-12-07), from the Lean formalization (`formal/`): a provider close of a connection that carried no request is marked `after_client_frames` also when it came less than 10 s after S wrote any record of C (a record with a wrong GCM tag, which π_WIN does not cover, is answered at once), so row 5 releases the deposit only for the provider's own close; H5 also asks the provider to keep a connection open with its SETTINGS unacknowledged (as the clients' spares are); `h2.idle_secs` at least 20 (S, N and the clients refuse less; N offers no `"2"` from such a sidecar offer); a GOAWAY after a late first write is refused from `h2.idle_secs − 5 s`; a GOAWAY counts when received less than `W` after `request_ok`; only a 5xx of the node's own reservation path marks row 6; clients refuse an offer whose abandon fee is below its session fee; provider requirements H8 (no frame after END_STREAM; a raw `\ndata: ` only at an event start) and H9 (only record `i` of a refusal at a frame boundary) made explicit; wording of §5.3.1, §7.1, §8.4, §12.6 aligned with the code | §5.3.1, §5.4, §5.4.1, §5.6, §7.1, §8.1, §8.4, §12.6, §12.9, §12.10 |
 | no wire change (2026-12-18), from a TLA+ model of S's record queue and N's money (`formal/tla/`): a deferred `accept` or `disclose_head` waits for the proof of a control record C queued meanwhile instead of being refused (C waits for its records' proofs before `accept` too); a `RST_STREAM` refuses the request only in server record `S_k` or later; N decides a closing connection's deposit after a settlement that is still writing, never beside it; operator setting `CONFIDENTIAL_PRICE_BASIS` (the offer's rates from the provider's list price) | §5.4, §5.4.1, §12.8 |
+| 2026-12-24 (offer change: `price_list` `tiers`; new outcome reason `node_stopping`; new notice `upstream_lost`): the offer signs the higher rates a provider bills for a whole request with a long prompt, and the reservation covers them, so a client from before this date refuses the reservation of a model that has them; an orderly stop of N releases the request in flight in full, also after `body_released`, and the deposit (row 14); S tells C when the provider's connection is lost during a response; a connection lost before its ClientHello no longer marks framing `"2"` bad; the `evicted` ceiling in the reason table's text is the abandon fee, as implemented | §2.3, §12.1, §12.8, §12.9, §12.10 |

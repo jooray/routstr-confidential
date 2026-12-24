@@ -217,6 +217,9 @@ pub(crate) struct H2 {
     requests: u32,
     req: Option<Req>,
     tcp_closed: bool,
+    /// A write to the provider failed (`write_record`): nothing more is
+    /// written, and its close (`tcp_closed`) is about to be read.
+    write_dead: bool,
     /// Set to end the session in order (the loop sends `closed`).
     pub(crate) closing: Option<&'static str>,
     conn_end: Option<tokio::time::Instant>,
@@ -297,6 +300,7 @@ impl H2 {
             requests: 0,
             req: None,
             tcp_closed: false,
+            write_dead: false,
             closing: None,
             conn_end: None,
             head_at: None,
@@ -352,12 +356,9 @@ impl H2 {
     /// - or the close arrived less than `CLIENT_RECORD_ANSWER` after N's last
     ///   write of any client record, exempt ones included: a record the
     ///   provider rejects (a wrong GCM tag, which π_WIN does not prove) is
-    ///   answered within a round trip;
-    /// - or the connection's first SETTINGS ACK was never written and server
-    ///   records arrived after the head: every HTTP/2 server's preface is a
-    ///   SETTINGS frame (RFC 9113 §3.4), so the provider asked for it, and a
-    ///   provider may end a connection whose client never acknowledges it
-    ///   (SETTINGS_TIMEOUT, RFC 9113 §6.5.3).
+    ///   answered within a round trip.
+    ///
+    /// A first SETTINGS ACK never written does not count (`close_may_be_clients`).
     pub(crate) fn client_frames_before_request(&self) -> bool {
         self.requests == 0 && (self.risky_ctl_written || self.close_after_client)
     }
@@ -857,7 +858,7 @@ async fn flush(
         let now = std::time::Instant::now();
         let Some(front) = h.queue.front() else { break };
         // Nothing goes to a provider that closed the connection.
-        if !front.proven || h.tcp_closed {
+        if !front.proven || h.tcp_closed || h.write_dead {
             break;
         }
         if front.req_idx > 0 {
@@ -936,7 +937,17 @@ async fn flush(
                 }
             }
         }
-        write_upstream(tcp_tx, &rec.bytes, deadline).await?;
+        if !write_record(tcp_tx, &rec.bytes, deadline).await? {
+            // Not sent in full: the record counts nowhere as written, so
+            // the request is not released, and its age is judged by the last
+            // record that was (`stalled`). The marks of a control record stay:
+            // part of it may have reached the provider.
+            let h = st.h2.as_mut().expect("checked above");
+            h.write_dead = true;
+            h.last_req_write = last_req_write;
+            side(st, "the provider is gone: a proven record was not written".into());
+            break;
+        }
         st.sent.update(&rec.bytes);
         if rec.req_idx == 0 {
             continue;
@@ -1690,6 +1701,15 @@ pub(crate) fn tcp_closed(st: &mut Session, to_client: &mpsc::UnboundedSender<Mes
             st.deadline = Some(tokio::time::Instant::now() + REFUSAL_GRACE);
             side(st, format!("upstream closed early; request n={n}, {response_bytes} response bytes, client_caused={client}"));
         }
+        // Written in full, and nothing of its answer disclosed yet. The client
+        // may hold the complete answer or only a part of it; N cannot read
+        // the records and says only that no more will come, so the client
+        // does not wait for the rest until its time limit.
+        Some(q) if q.usage.is_none() && !q.refused => {
+            let n = q.n;
+            let _ = to_client.send(Message::Text(serde_json::json!({"type":"upstream_lost","n":n}).to_string().into()));
+            side(st, format!("upstream closed after request n={n} was released"));
+        }
         Some(_) => {}
     }
     Ok(())
@@ -2119,6 +2139,7 @@ mod tests {
             token_hash: None,
             h2_guard: H2Guard::new(H2_WITHDRAW_FOR, None),
             stats: Default::default(),
+            stopping: Default::default(),
         })
     }
 
@@ -4034,11 +4055,87 @@ mod tests {
         tcp_closed(&mut st, &tx).unwrap();
         assert!(st.h2.as_ref().unwrap().closed_early);
         assert!(st.deadline.unwrap() <= tokio::time::Instant::now() + REFUSAL_GRACE);
-        // A released one may still be disclosed.
-        let mut st = open_session(300);
-        st.h2.as_mut().unwrap().req.as_mut().unwrap().released = true;
-        tcp_closed(&mut st, &tx).unwrap();
-        assert!(st.h2.as_ref().unwrap().closing.is_none());
+        texts(&mut rx);
+        // A released one may still be disclosed; the client is told that
+        // nothing more will come, unless it disclosed already.
+        for disclosed in [false, true] {
+            let mut st = open_session(300);
+            let q = st.h2.as_mut().unwrap().req.as_mut().unwrap();
+            q.released = true;
+            q.usage = disclosed.then(|| serde_json::json!({}));
+            tcp_closed(&mut st, &tx).unwrap();
+            assert!(st.h2.as_ref().unwrap().closing.is_none());
+            assert!(!closed_early_unsettled(&st));
+            let want = if disclosed { vec![] } else { vec![serde_json::json!({"type":"upstream_lost","n":1})] };
+            assert_eq!(texts(&mut rx), want);
+        }
+    }
+
+    /// The provider refuses a request and closes over its unread bytes (a
+    /// reset) while N still writes the rest of it: the failed write ends
+    /// nothing. The refusal and the close, still in the event queue then,
+    /// settle the request as when no write was in progress, and the body is
+    /// never `body_released`.
+    #[tokio::test]
+    async fn a_write_that_meets_an_early_close_leaves_the_refusal_to_settle() {
+        let app = app_state(true);
+        let (sh, _ev) = shared(&app);
+        // `stalled`: the client held the rest back past the window first. The
+        // failed write must not hide it.
+        for stalled in [false, true] {
+            let (tx, mut rx) = mpsc::unbounded_channel();
+            let (mut w, up) = upstream().await;
+            let mut log = RelayLog::default();
+            let mut st = open_session(9000);
+            for c in [&[1u8; 40][..], &[2; 900]] {
+                feed(&mut st, &mut log, c);
+            }
+            let block = h2::request_block("h", "/api/v1/chat/completions").len();
+            for inner in [9 + block + 1, 10 + 4000, 10 + 4000, 10 + 1000] {
+                client_bytes(&mut st, &record(inner)).unwrap();
+            }
+            on_release(&mut st, 1, 1).unwrap();
+            pump(&sh, &tx, &mut st, &log, &mut w).await.unwrap();
+            prove(&app, &sh, &tx, &mut st, &log, &mut w, "pi_win").await.unwrap();
+            let sent = st.sent.hash();
+            assert_eq!(st.h2.as_ref().unwrap().req.as_ref().unwrap().written, 1);
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            drop(up);
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            if stalled {
+                let h = st.h2.as_mut().unwrap();
+                h.last_req_write = h.last_req_write.map(|t| t - goaway_window(h.cfg.idle_secs));
+            }
+            texts(&mut rx);
+            on_release(&mut st, 1, 4).unwrap();
+            pump(&sh, &tx, &mut st, &log, &mut w).await.unwrap();
+            {
+                let h = st.h2.as_ref().unwrap();
+                let q = h.req.as_ref().unwrap();
+                assert!(h.write_dead && !q.released);
+                assert_eq!((q.written, st.sent.hash()), (1, sent), "an unwritten record counts nowhere");
+            }
+            assert!(texts(&mut rx).is_empty(), "no body_released");
+            // What the provider sent before it closed.
+            let refusal = goaway_frame(1, 0);
+            feed(&mut st, &mut log, &refusal); // record 2
+            tcp_closed(&mut st, &tx).unwrap();
+            let m = texts(&mut rx);
+            assert_eq!(m[0]["type"], "upstream_closed_early");
+            assert_eq!(m[0].get("client_caused").and_then(|v| v.as_bool()), stalled.then_some(true));
+            let r = on_disclose_reset(&app, &sh, &tx, &mut st, &log, 1, 2, &hex::encode(&refusal), 0, 0);
+            if stalled {
+                assert!(r.is_err());
+                assert!(closed_early_unsettled(&st));
+                continue;
+            }
+            r.unwrap();
+            prove(&app, &sh, &tx, &mut st, &log, &mut w, "pi_win").await.unwrap();
+            let m = texts(&mut rx);
+            assert!(m.iter().any(|x| x["type"] == "usage" && x["usage"]["refused"] == "goaway"), "{m:?}");
+            assert!(m.iter().all(|x| x["type"] != "body_released"));
+            assert!(!closed_early_unsettled(&st));
+        }
     }
 
     #[test]

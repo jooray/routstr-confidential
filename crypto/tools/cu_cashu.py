@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import json
 import sys
 
@@ -30,7 +31,8 @@ from cashu.wallet.wallet import Wallet
 
 
 def _wallet_name(mint_url: str) -> str:
-    return f"cu-e2e-{abs(hash(mint_url)) % 100000}"
+    # Not `hash()`: it is salted per process, so every run would open another wallet.
+    return f"cu-e2e-{hashlib.sha256(mint_url.encode()).hexdigest()[:12]}"
 
 
 async def _open(mint_url: str) -> Wallet:

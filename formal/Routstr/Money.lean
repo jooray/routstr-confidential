@@ -88,10 +88,32 @@ def cdiv1000 (x : Nat) : Nat := (x + 999) / 1000
 theorem cdiv1000_mono {a b : Nat} (h : a ≤ b) : cdiv1000 a ≤ cdiv1000 b :=
   Nat.div_le_div_right (Nat.add_le_add_right h 999)
 
+/-- A provider's usage report (π_C3S-verified): prompt, completion, cached reads and cache writes. -/
+structure Usage where
+  prompt : Nat
+  completion : Nat
+  cached : Nat
+  written : Nat
+deriving Repr
+
+/-- The four rates of one price entry or one tier (msat per 1000 tokens): `in`, `cache_write` (effective
+write rate: `in` when the offer has none, as `frozen_cost_msats` reads it), `cached_in`, `out`. -/
+structure Rates where
+  rin : Nat
+  rcw : Nat
+  rcached : Nat
+  rout : Nat
+deriving Repr, DecidableEq
+
+/-- A row of `tiers` (§12.1): the rates of a request whose prompt has more than `above` tokens. -/
+structure Tier where
+  above : Nat
+  rates : Rates
+deriving Repr, DecidableEq
+
 /-- The frozen terms of a chat request (§12.10 "Size of a chat reservation"): the signed context length
-`L`, rates `in`, `cache_write` (effective write rate: `in` when the offer has none, as `frozen_cost_msats`
-reads it), `cached_in`, `out` (msat per 1000 tokens), the pinned `max_tokens`, the offer's
-`reserve_margin_tokens`, and the node's `min_request_msat`. -/
+`L`, the entry's own rates (`rin`, `rcw`, `rcached`, `rout`), the entry's `tiers` (§12.1, 0 to 4 rows),
+the pinned `max_tokens`, the offer's `reserve_margin_tokens`, and the node's `min_request_msat`. -/
 structure ChatTerms where
   L : Nat
   rin : Nat
@@ -101,11 +123,61 @@ structure ChatTerms where
   maxTokens : Nat
   margin : Nat
   minReq : Nat
+  tiers : List Tier
 deriving Repr
 
-/-- `⌈(L · max(in, cache_write) + (max_tokens + margin) · out) / 1000⌉` -/
+/-- The entry's own rates. -/
+def ChatTerms.own (t : ChatTerms) : Rates := ⟨t.rin, t.rcw, t.rcached, t.rout⟩
+
+/-- §12.1 `tiers`, as the spec states them: the rates of a request with `prompt_tokens` = `p` are those of
+the last tier with `above` < `p`, for all its tokens; with no such tier, the entry's own. -/
+def selectRates : Rates → List Tier → Nat → Rates
+  | R, [], _ => R
+  | R, tr :: rest, p => selectRates (if tr.above < p then tr.rates else R) rest p
+
+def ChatTerms.ratesFor (t : ChatTerms) (p : Nat) : Rates := selectRates t.own t.tiers p
+
+/-- What the spec requires of `tiers` that the proofs use: `above` strictly increasing. (The spec also
+asks for at most 4 rows, `above` ≥ 32 000 and below `L`; none of that is needed for the bound.) -/
+def TiersOK (t : ChatTerms) : Prop := (t.tiers.map Tier.above).Pairwise (· < ·)
+
+instance (t : ChatTerms) : Decidable (TiersOK t) := inferInstanceAs (Decidable (List.Pairwise _ _))
+
+/-- The numerator of `⌈x / 1000⌉` at rates `R` for usage `u`. `confidential.py: frozen_cost_msats`: cached
+reads clamped to the prompt, cache writes to what is left, cached rate never above `in`. -/
+def Rates.cost (R : Rates) (u : Usage) : Nat :=
+  let c := min u.cached u.prompt
+  let w := min u.written (u.prompt - c)
+  (u.prompt - c - w) * R.rin + c * min R.rcached R.rin + w * R.rcw + u.completion * R.rout
+
+/-- The usage term of the reservation at rates `R` for prompts up to `cover`:
+`cover · max(in, cache_write) + (max_tokens + margin) · out`. -/
+def Rates.term (R : Rates) (t : ChatTerms) (cover : Nat) : Nat :=
+  cover * max R.rin R.rcw + (t.maxTokens + t.margin) * R.rout
+
+/-- The terms of §12.10: the rates in force, each with the longest prompt they cover (the next tier's
+`above`, or `L` after the last tier). -/
+def tierTerms (t : ChatTerms) : Rates → List Tier → List Nat
+  | R, [] => [R.term t t.L]
+  | R, tr :: rest => R.term t tr.above :: tierTerms t tr.rates rest
+
+def listMax : List Nat → Nat
+  | [] => 0
+  | x :: xs => max x (listMax xs)
+
+theorem le_listMax {x : Nat} {l : List Nat} (h : x ∈ l) : x ≤ listMax l := by
+  induction l with
+  | nil => simp at h
+  | cons y ys ih =>
+    simp only [List.mem_cons] at h
+    rcases h with rfl | h
+    · exact Nat.le_max_left _ _
+    · exact Nat.le_trans (ih h) (Nat.le_max_right _ _)
+
+/-- `⌈(max over the entry's own rates and every tier of (cover · max(in, cache_write) + (max_tokens + margin) · out)) / 1000⌉`
+(§12.10). With no tiers: `⌈(L · max(in, cache_write) + (max_tokens + margin) · out) / 1000⌉`. -/
 def usageBound (t : ChatTerms) : Nat :=
-  cdiv1000 (t.L * max t.rin t.rcw + (t.maxTokens + t.margin) * t.rout)
+  cdiv1000 (listMax (tierTerms t t.own t.tiers))
 
 /-- §12.10: `max(min_request_msat, usageBound) + max(session fee if still due, abandon fee)`; the code adds
 `codeFeePart` (equal under `Fees.WF`, `feePart_agree`). -/
@@ -114,44 +186,114 @@ def chatReserved (t : ChatTerms) (f : Fees) : Nat := max t.minReq (usageBound t)
 /-- §12.4: images reserve `msat_per_image × count` plus the same fee part (`reserve_image`). -/
 def imagesReserved (imagesMsat : Nat) (f : Fees) : Nat := imagesMsat + codeFeePart f
 
-/-- A provider's usage report (π_C3S-verified): prompt, completion, cached reads and cache writes. -/
-structure Usage where
-  prompt : Nat
-  completion : Nat
-  cached : Nat
-  written : Nat
-deriving Repr
-
-/-- `confidential.py: frozen_cost_msats`: cached reads clamped to the prompt, cache writes to what is left,
-cached rate never above `in`. -/
+/-- `confidential.py: frozen_cost_msats`, at the rates the prompt selects (§12.1 `tiers`). -/
 def usageCost (t : ChatTerms) (u : Usage) : Nat :=
-  let c := min u.cached u.prompt
-  let w := min u.written (u.prompt - c)
-  cdiv1000 ((u.prompt - c - w) * t.rin + c * min t.rcached t.rin + w * t.rcw + u.completion * t.rout)
+  cdiv1000 ((t.ratesFor u.prompt).cost u)
 
-/-- A usage within the pinned bounds (prompt ≤ the signed `L`, completion ≤ `max_tokens` + margin) costs at
-most the usage part of the reservation. The reservation is sized for exactly this. -/
-theorem usageCost_le_bound (t : ChatTerms) (u : Usage)
-    (hp : u.prompt ≤ t.L) (hc : u.completion ≤ t.maxTokens + t.margin) :
-    usageCost t u ≤ usageBound t := by
-  unfold usageCost usageBound
-  apply cdiv1000_mono
-  generalize hM : max t.rin t.rcw = M
-  have h1 : t.rin ≤ M := hM ▸ Nat.le_max_left _ _
-  have h2 : t.rcw ≤ M := hM ▸ Nat.le_max_right _ _
-  have h3 : min t.rcached t.rin ≤ M := Nat.le_trans (Nat.min_le_right _ _) h1
+/-! ### A.1 No tiers: the old definitions -/
+
+theorem usageBound_nil (t : ChatTerms) (h : t.tiers = []) :
+    usageBound t = cdiv1000 (t.L * max t.rin t.rcw + (t.maxTokens + t.margin) * t.rout) := by
+  simp [usageBound, h, tierTerms, listMax, Rates.term, ChatTerms.own]
+
+theorem usageCost_nil (t : ChatTerms) (u : Usage) (h : t.tiers = []) :
+    usageCost t u =
+      cdiv1000 ((u.prompt - min u.cached u.prompt - min u.written (u.prompt - min u.cached u.prompt)) * t.rin
+        + min u.cached u.prompt * min t.rcached t.rin + min u.written (u.prompt - min u.cached u.prompt) * t.rcw
+        + u.completion * t.rout) := by
+  simp [usageCost, ChatTerms.ratesFor, h, selectRates, Rates.cost, ChatTerms.own]
+
+/-! ### A.2 The usage never exceeds the reservation bound -/
+
+/-- Rates `R` applied to a usage whose prompt is within `cover` cost at most the term of `R` and `cover`. -/
+theorem rates_cost_le_term (R : Rates) (t : ChatTerms) (u : Usage) (cover : Nat)
+    (hp : u.prompt ≤ cover) (hc : u.completion ≤ t.maxTokens + t.margin) :
+    R.cost u ≤ R.term t cover := by
+  unfold Rates.cost Rates.term
+  dsimp only
+  generalize hM : max R.rin R.rcw = M
+  have h1 : R.rin ≤ M := hM ▸ Nat.le_max_left _ _
+  have h2 : R.rcw ≤ M := hM ▸ Nat.le_max_right _ _
+  have h3 : min R.rcached R.rin ≤ M := Nat.le_trans (Nat.min_le_right _ _) h1
   generalize hc' : min u.cached u.prompt = c
   generalize hw : min u.written (u.prompt - c) = w
   have hcp : c ≤ u.prompt := hc' ▸ Nat.min_le_right _ _
   have hwp : w ≤ u.prompt - c := hw ▸ Nat.min_le_right _ _
-  have e1 : (u.prompt - c - w) * t.rin ≤ (u.prompt - c - w) * M := Nat.mul_le_mul (Nat.le_refl _) h1
-  have e2 : c * min t.rcached t.rin ≤ c * M := Nat.mul_le_mul (Nat.le_refl _) h3
-  have e3 : w * t.rcw ≤ w * M := Nat.mul_le_mul (Nat.le_refl _) h2
-  have e4 : u.completion * t.rout ≤ (t.maxTokens + t.margin) * t.rout := Nat.mul_le_mul hc (Nat.le_refl _)
+  have e1 : (u.prompt - c - w) * R.rin ≤ (u.prompt - c - w) * M := Nat.mul_le_mul (Nat.le_refl _) h1
+  have e2 : c * min R.rcached R.rin ≤ c * M := Nat.mul_le_mul (Nat.le_refl _) h3
+  have e3 : w * R.rcw ≤ w * M := Nat.mul_le_mul (Nat.le_refl _) h2
+  have e4 : u.completion * R.rout ≤ (t.maxTokens + t.margin) * R.rout := Nat.mul_le_mul hc (Nat.le_refl _)
   have hsum : (u.prompt - c - w) * M + c * M + w * M = u.prompt * M := by
     rw [← Nat.add_mul, ← Nat.add_mul]; congr 1; omega
-  have e5 : u.prompt * M ≤ t.L * M := Nat.mul_le_mul hp (Nat.le_refl _)
+  have e5 : u.prompt * M ≤ cover * M := Nat.mul_le_mul hp (Nat.le_refl _)
   omega
+
+theorem selectRates_of_none (R : Rates) (ts : List Tier) (p : Nat) (h : ∀ x ∈ ts, ¬ x.above < p) :
+    selectRates R ts p = R := by
+  induction ts generalizing R with
+  | nil => rfl
+  | cons x xs ih =>
+    have hx := h x (by simp)
+    simp only [selectRates, hx, ↓reduceIte]
+    exact ih R (fun y hy => h y (by simp [hy]))
+
+/-- The selected rates' term is in the list of terms, for a prompt within `L` and `above` increasing:
+the rates in force are `R`, covering up to the first tier's `above`, or up to `L` if there is none. -/
+theorem selected_term_mem (t : ChatTerms) (p : Nat) (hpL : p ≤ t.L) :
+    ∀ (ts : List Tier) (R : Rates), (ts.map Tier.above).Pairwise (· < ·) →
+      ∃ cover, p ≤ cover ∧ (selectRates R ts p).term t cover ∈ tierTerms t R ts := by
+  intro ts
+  induction ts with
+  | nil => intro R _; exact ⟨t.L, hpL, by simp [selectRates, tierTerms]⟩
+  | cons x xs ih =>
+    intro R hpw
+    simp only [List.map_cons, List.pairwise_cons] at hpw
+    by_cases hx : x.above < p
+    · obtain ⟨c, hc, hm⟩ := ih x.rates hpw.2
+      refine ⟨c, hc, ?_⟩
+      simp only [selectRates, hx, ↓reduceIte, tierTerms, List.mem_cons]
+      exact Or.inr hm
+    · have hnone : ∀ y ∈ xs, ¬ y.above < p := by
+        intro y hy hlt
+        have := hpw.1 y.above (List.mem_map_of_mem hy)
+        omega
+      refine ⟨x.above, by omega, ?_⟩
+      simp only [selectRates, hx, ↓reduceIte, tierTerms, List.mem_cons]
+      rw [selectRates_of_none R xs p hnone]
+      exact Or.inl rfl
+
+/-- **The usage never exceeds the reservation, with tiers.** A usage within the signed `L` (prompt) and
+`max_tokens` + margin (completion) costs, at the rates its prompt selects (§12.1 `tiers`: the last tier
+with `above` < prompt, for all tokens), at most the usage part of the reservation, the maximum over the
+entry's own rates and every tier (§12.10). Needs `above` increasing (`TiersOK`). With `tiers = []` it is
+the old statement (`usageBound_nil`, `usageCost_nil`). -/
+theorem usageCost_le_bound (t : ChatTerms) (u : Usage) (hok : TiersOK t)
+    (hp : u.prompt ≤ t.L) (hc : u.completion ≤ t.maxTokens + t.margin) :
+    usageCost t u ≤ usageBound t := by
+  unfold usageCost usageBound
+  apply cdiv1000_mono
+  obtain ⟨cover, hcov, hmem⟩ := selected_term_mem t u.prompt hp t.tiers t.own hok
+  exact Nat.le_trans (rates_cost_le_term _ t u cover hcov hc) (le_listMax hmem)
+
+/-- Non-vacuity and necessity (`price-tier-vectors.json`, entry `one`, 1 000 000 context): a 1 000 000-token
+prompt costs 1 524 672 msat at the tier's rates. That is within the reservation of the node with tiers
+(1 899 672), above what a client that ignores `tiers` computes (633 224): it refuses the reservation
+before it sends a record, as §12.1 says. The model's `usageCost` is the vector value 384 062 for 256 001
+tokens, and 128 020 (the entry's own rates) for 256 000. -/
+example :
+    let t : ChatTerms := ⟨1000000, 500, 625, 50, 2000, 4096, 16, 0, [⟨256000, ⟨1500, 1875, 150, 6000⟩⟩]⟩
+    let t0 : ChatTerms := { t with tiers := [] }
+    let u : Usage := ⟨1000000, 4112, 0, 0⟩
+    TiersOK t ∧ usageBound t = 1899672 ∧ usageBound t0 = 633224 ∧ usageCost t u = 1524672 ∧
+      usageBound t0 < usageCost t u ∧ usageCost t u ≤ usageBound t ∧
+      usageCost t ⟨256001, 10, 0, 0⟩ = 384062 ∧ usageCost t ⟨256000, 10, 0, 0⟩ = 128020 := by
+  decide +kernel
+
+/-- The own rates can be the dearest term (entry `dip`: a tier that is cheaper in output): the maximum, not
+the last tier, is the reservation. -/
+example :
+    let t : ChatTerms := ⟨200000, 100, 100, 10, 9000, 60000, 0, 0, [⟨190000, ⟨110, 110, 10, 100⟩⟩]⟩
+    usageBound t = 559000 := by decide +kernel
 
 /-! ## B. Per-request settlement (§12.10 "Per request") and claim 15 -/
 
@@ -290,11 +432,11 @@ rates plus the session fee if still due" has no cap; a provider that reports mor
 (prompt above the signed `L`, completion above `max_tokens` + margin: `_warn_completion_overshoot`) makes
 the unclamped charge exceed the reservation. Claim 15 holds only because `settle_cost` clamps. -/
 example :
-    let t : ChatTerms := ⟨1000, 1000, 1000, 0, 1000, 10, 0, 0⟩
+    let t : ChatTerms := ⟨1000, 1000, 1000, 0, 1000, 10, 0, 0, []⟩
     let f : Fees := ⟨0, 0⟩
     let r : Req := ⟨.chat, f, false, chatReserved t f, 0⟩
     specSettle r true (.usage (usageCost t ⟨5000, 10, 0, 0⟩)) > r.reserved ∧
-    nodeSettle r true (.usage (usageCost t ⟨5000, 10, 0, 0⟩)) = r.reserved := by decide
+    nodeSettle r true (.usage (usageCost t ⟨5000, 10, 0, 0⟩)) = r.reserved := by decide +kernel
 
 
 /-! ## C. The `request_outcome` ceiling per reason (§12.10) and the node's `_finalize_unsettled` -/
@@ -302,7 +444,7 @@ example :
 /-- `request_outcome.reason` (§12.10). -/
 inductive Reason
   | requestReceived | settlementFailed | settledWithoutReceipt | unattested | providerRefused
-  | providerUnreachable | sidecarFailure | evicted | requestAbandoned | notStarted
+  | providerUnreachable | sidecarFailure | evicted | requestAbandoned | notStarted | nodeStopping
 deriving Repr, DecidableEq
 
 /-- The ceiling kinds of `request-outcome-vectors.json` `rules`. -/
@@ -331,6 +473,7 @@ def rule : Reason → Bool → Option Ceil
   | .requestAbandoned, true => none
   | .notStarted, false => some .zero
   | .notStarted, true => none
+  | .nodeStopping, _ => some .zero
 
 /-- What the client itself disclosed, as `request-outcome.ts: Disclosure`. -/
 inductive CDisc
@@ -412,12 +555,15 @@ structure FinState where
   evicted : Bool
   engaged : Bool
   depositForRequest : Bool
+  /-- N itself stops in an orderly way (§12.10 row 14, per-request table); false after a crash -/
+  nodeStopping : Bool
 deriving Repr, DecidableEq
 
 /-- `confidential_ws.py: _finalize_unsettled`, branch for branch (the database writes assumed to succeed).
 Returns the stated reason and `cost_msats`. -/
 def finalizeUnsettled (r : Req) (s : FinState) : Reason × Nat :=
-  if s.released then (if s.failedSettlement then .settlementFailed else .requestReceived, r.reserved)
+  if s.nodeStopping && !s.failedSettlement then (.nodeStopping, 0)
+  else if s.released then (if s.failedSettlement then .settlementFailed else .requestReceived, r.reserved)
   else if s.failedSettlement then (.settlementFailed, 0)
   else match s.fault with
     | some f => (f.reason, 0)
@@ -441,6 +587,9 @@ theorem finalize_within_ceiling (r : Req) (s : FinState) (h : r.fees.WF) (d : Op
   have hab : codeAbandon r.fees r.settledBefore = max r.fees.abandon r.due := by
     rw [abandon_agree r.fees h]; rfl
   unfold finalizeUnsettled
+  by_cases hns : (s.nodeStopping && !s.failedSettlement) = true
+  · simp [hns, withinCeiling, ceilingFor, rule]
+  simp only [hns, ↓reduceIte]
   cases hrel : s.released
   · cases hfs : s.failedSettlement
     · cases hfl : s.fault with
@@ -461,7 +610,7 @@ fee, an abandoned request after the connection's first settlement is charged the
 node (`_fee` takes `billing.abandon_fee_msat = max(terms.abandon, terms.session)`), above the ceiling. -/
 example :
     let r : Req := ⟨.chat, ⟨500, 100⟩, true, 9000, 0⟩
-    let s : FinState := ⟨false, false, none, false, true, false⟩
+    let s : FinState := ⟨false, false, none, false, true, false, false⟩
     finalizeUnsettled r s = (.requestAbandoned, 500) ∧
       ¬ withinCeiling .requestAbandoned (r.octx false none) 500 := by
   refine ⟨by decide, ?_⟩
@@ -635,7 +784,7 @@ deriving Repr, DecidableEq
 
 inductive DReason
   | requestSettled | providerUnreachable | sidecarFailure | providerClosed | nodeFailure | notStarted
-  | requestReceived | evicted | requestAbandoned | unused | idle | setupTimeout
+  | requestReceived | evicted | requestAbandoned | unused | idle | setupTimeout | nodeStopping
 deriving Repr, DecidableEq
 
 /-- What the node knows when the connection ends (`_h2_deposit_verdict`'s inputs). `billing`: the request
@@ -648,6 +797,8 @@ structure EndObs where
   refused5xx : Bool
   billing : Option (Bool × Bool)
   ended : Ended
+  /-- N itself stops in an orderly way (row 14) -/
+  nodeStopping : Bool
 deriving Repr, DecidableEq
 
 def DFault.reason : DFault → DReason
@@ -661,9 +812,11 @@ def Ended.reason : Ended → DReason
 /-- `confidential_ws.py: _h2_deposit_verdict`, line for line: (charge?, reason). Rows of §12.10:
 settled → released; faults (rows 3, 4, 5); node failure (row 6, settlement); not started (row 2); a 5xx
 refusal with none accepted since (row 6); a finalized request (row 6); `body_released` (row 7); evicted
-(row 13); a request in flight (row 9); else rows 10–12. -/
+(row 13); a request in flight (row 9); else rows 10–12. Row 14 (`node_stopping`) comes right after
+`settled` (row 1) and `ready` (row 2: not ready is `not_started`), before every other row. -/
 def depositVerdict (o : EndObs) : Bool × DReason :=
   if o.settled then (false, .requestSettled)
+  else if o.nodeStopping && o.ready then (false, .nodeStopping)
   else match o.fault with
   | some f => (false, f.reason)
   | none =>
@@ -682,7 +835,7 @@ def depositVerdict (o : EndObs) : Bool × DReason :=
 historical `provider_refused`/`evicted_released`). -/
 def DReason.releases : DReason → Bool
   | .requestSettled | .providerUnreachable | .sidecarFailure | .providerClosed | .nodeFailure | .notStarted
-  | .requestReceived => true
+  | .requestReceived | .nodeStopping => true
   | _ => false
 
 /-- The verdict charges exactly for the reasons the deposit table marks **charged**. -/
@@ -691,30 +844,33 @@ theorem verdict_matches_table (o : EndObs) : (depositVerdict o).1 = !(depositVer
   split
   · rfl
   · split
-    · rename_i f _; cases f <;> rfl
-    · split; · rfl
-      split; · rfl
-      split; · rfl
-      split
-      · rfl
-      · rfl
+    · rfl
+    · split
+      · rename_i f _; cases f <;> rfl
       · split; · rfl
         split; · rfl
-        rename_i _ _ _ _ _ _ _ _; cases o.ended <;> rfl
+        split; · rfl
+        split
+        · rfl
+        · rfl
+        · split; · rfl
+          split; · rfl
+          cases o.ended <;> rfl
 
 /-- **Row 13, "always charged" (§8.4), holds only after rows 1–8.** An evicted connection with no
 settlement and none of rows 2–8 is charged `evicted`. -/
 theorem evicted_charged (o : EndObs) (hs : o.settled = false) (hf : o.fault = none)
     (hn : o.nodeFailed = false) (hr : o.ready = true) (h5 : o.refused5xx = false)
+    (hq : o.nodeStopping = false)
     (hb : o.billing = none ∨ o.billing = some (false, false)) (he : o.ended = .evicted) :
     depositVerdict o = (true, .evicted) := by
   unfold depositVerdict
-  rcases hb with hb | hb <;> simp [hs, hf, hn, hr, h5, hb, he]
+  rcases hb with hb | hb <;> simp [hs, hf, hn, hr, h5, hq, hb, he]
 
 /-- An evicted unused connection's deposit is charged unless an earlier row applies: the node releases it
 when it had refused a request of it with a 5xx (row 6 comes first; §8.4, §12.10 row 13 "checked after rows
 1 to 8"). -/
-example : depositVerdict ⟨false, none, false, true, true, none, .evicted⟩ = (false, .nodeFailure) := by
+example : depositVerdict ⟨false, none, false, true, true, none, .evicted, false⟩ = (false, .nodeFailure) := by
   decide
 
 /-- The request still in flight at the connection's end, and its finalization state (before
@@ -756,6 +912,7 @@ theorem row9_exclusive (D : Nat) (o : EndObs) (l : Last) (hag : o.Agrees (some l
       simp only [Option.map] at hb
       unfold depositVerdict
       rw [hb, hr]
+      split; · simp
       split; · simp
       split; · simp
       split; · simp
@@ -921,6 +1078,8 @@ inductive End
   | providerCloseWhileReserving
   /-- a newer setup closed the connection under slot pressure (§8.4) -/
   | evicted
+  /-- N itself stops in an orderly way (a restart, an update; §12.10 row 14). A crash is not this end -/
+  | nodeStopping
   /-- the sidecar reported `fault: "upstream"` / `"node"`, or its socket was lost -/
   | fault (f : SFault)
 deriving Repr
@@ -930,23 +1089,24 @@ sidecar's frames as `main.rs`/`h2_session.rs` send them and `_on_sidecar_text` r
 def End.obs (e : End) (accepted : Bool) : EndObs :=
   let b : Option (Bool × Bool) := if accepted then some (false, false) else none
   match e with
-  | .clientGone => ⟨false, none, false, true, false, b, .unused⟩
-  | .nodeIdle => ⟨false, none, false, true, false, none, .idle⟩
-  | .setupTimeout => ⟨false, none, false, true, false, b, .setupTimeout⟩
+  | .clientGone => ⟨false, none, false, true, false, b, .unused, false⟩
+  | .nodeIdle => ⟨false, none, false, true, false, none, .idle, false⟩
+  | .setupTimeout => ⟨false, none, false, true, false, b, .setupTimeout, false⟩
   | .providerClosedAfterCtl c =>
     ⟨false, if !accepted && !afterClientFrames c then some .providerClosed else none,
-      false, true, false, b, .unused⟩
-  | .earlyCloseUndisclosed => ⟨false, none, false, true, false, b, .unused⟩
+      false, true, false, b, .unused, false⟩
+  | .earlyCloseUndisclosed => ⟨false, none, false, true, false, b, .unused, false⟩
   | .providerOwnClose c =>
     ⟨false, if !accepted && !afterClientFrames c then some .providerClosed else none,
-      false, true, false, b, .unused⟩
+      false, true, false, b, .unused, false⟩
   | .providerClosedOnWithheldPing c =>
     ⟨false, if !accepted && !afterClientFrames c then some .providerClosed else none,
-      false, true, false, b, .unused⟩
-  | .providerCloseWhileReserving => ⟨false, none, false, true, false, b, .unused⟩
-  | .evicted => ⟨false, none, false, true, false, b, .evicted⟩
+      false, true, false, b, .unused, false⟩
+  | .providerCloseWhileReserving => ⟨false, none, false, true, false, b, .unused, false⟩
+  | .evicted => ⟨false, none, false, true, false, b, .evicted, false⟩
+  | .nodeStopping => ⟨false, none, false, true, false, b, .unused, true⟩
   | .fault f => ⟨false, some (match f with | .upstream => .providerUnreachable | .node => .sidecarFailure),
-      false, true, false, b, .unused⟩
+      false, true, false, b, .unused, false⟩
 
 /-- The ends the client alone can bring about with an honest node, sidecar and provider. For
 `providerClosedAfterCtl c` the provider must actually close on the client's records `c.ws` (in reaction
@@ -978,6 +1138,66 @@ theorem risky_covers_honest_tags (p : Provider) (acked : Bool) (ws : List CtlWri
       · simp
       · simp only [↓reduceIte]; exact ih acked hws hcl
 
+/-! ### D.1 Row 14: N itself stops in an orderly way (§12.10) -/
+
+/-- **Row 14, deposit.** When N stops in an orderly way on a connection with no settled request and a
+ready sidecar, the deposit is released (`node_stopping`), whatever else the node saw (a fault, a refused
+5xx, a request in flight, an eviction, the client having left): the row comes right after rows 1 and 2. -/
+theorem nodeStopping_deposit (o : EndObs) (hs : o.settled = false) (hr : o.ready = true)
+    (hq : o.nodeStopping = true) : depositVerdict o = (false, .nodeStopping) := by
+  simp [depositVerdict, hs, hr, hq]
+
+/-- Row 1 comes first: a settled connection's verdict is `request_settled`, row 14 or not. -/
+theorem settled_before_nodeStopping (o : EndObs) (hs : o.settled = true) :
+    depositVerdict o = (false, .requestSettled) := by
+  simp [depositVerdict, hs]
+
+/-- **Row 14, request and deposit together.** For a request in flight whose settlement had not begun,
+the end `nodeStopping` (before or after `body_released`, with a deposit held or not) releases the deposit
+and the request in full, naming `node_stopping`: neither is charged, so never both. -/
+theorem nodeStopping_money (D : Nat) (dh : Bool) (r : Req) (fin : FinState)
+    (hfs : fin.failedSettlement = false) (hq : fin.nodeStopping = true) :
+    endMoney D dh (End.nodeStopping.obs true) (some ⟨r, fin⟩) = (0, some (.nodeStopping, 0)) := by
+  cases dh <;> simp [endMoney, End.obs, depositVerdict, finalizeUnsettled, hfs, hq]
+
+/-- Without a request in flight the deposit alone is released. -/
+theorem nodeStopping_money_idle (D : Nat) (dh : Bool) :
+    endMoney D dh (End.nodeStopping.obs false) none = (0, none) := by
+  cases dh <;> simp [endMoney, End.obs, depositVerdict]
+
+/-- **Row 14 is not a way to be charged**, whatever the other fields say: with the node stopping, a
+ready sidecar and nothing settled, the verdict never charges. -/
+theorem nodeStopping_never_charges (o : EndObs) (hs : o.settled = false) (hr : o.ready = true)
+    (hq : o.nodeStopping = true) : (depositVerdict o).1 = false := by
+  rw [nodeStopping_deposit o hs hr hq]
+
+/-- Row 14 beats the rows after it, which charge or name another reason: an evicted connection (row 13),
+a request in flight (row 9), a request written in full (row 7), a fault (rows 3, 4), a 5xx refusal (row 6)
+all release `node_stopping`; and a request written in full is released, not charged (the per-request
+table: "N bears what the provider bills"). -/
+example :
+    depositVerdict ⟨false, none, false, true, false, some (false, true), .evicted, true⟩ = (false, .nodeStopping) ∧
+    depositVerdict ⟨false, some .providerUnreachable, false, true, true, some (false, false), .unused, true⟩ =
+      (false, .nodeStopping) ∧
+    let r : Req := ⟨.chat, ⟨300, 500⟩, false, 9000, 0⟩
+    finalizeUnsettled r ⟨true, false, none, false, true, false, true⟩ = (.nodeStopping, 0) ∧
+    finalizeUnsettled r ⟨false, false, none, false, true, false, true⟩ = (.nodeStopping, 0) ∧
+    finalizeUnsettled r ⟨true, false, none, false, true, false, false⟩ = (.requestReceived, 9000) := by
+  decide
+
+/-- Rows 1 and 2 come before row 14: a connection whose sidecar was never reachable (`ready` false) is
+`not_started`, one that settled is `request_settled`. -/
+example :
+    depositVerdict ⟨false, none, false, false, false, none, .unused, true⟩ = (false, .notStarted) ∧
+    depositVerdict ⟨true, none, false, true, false, none, .unused, true⟩ = (false, .requestSettled) := by
+  decide
+
+/-- The settlement that had begun is not cut by row 14: a billing write that failed after `body_released`
+stays `settlement_failed` and costs the reservation, as before. -/
+example :
+    let r : Req := ⟨.chat, ⟨300, 500⟩, false, 9000, 0⟩
+    finalizeUnsettled r ⟨true, true, none, false, true, false, true⟩ = (.settlementFailed, 9000) := by decide
+
 /-- **Claim 16 / §8.1 (no cheap exit).** With an honest node and sidecar and a provider whose close obeys
 `Provider.Timely`, an end the client caused on a connection with no settlement charges the deposit,
 whatever control records it wrote (wrong GCM tags included). The provider's close of an unused connection
@@ -1006,6 +1226,7 @@ theorem claim16_deposit (p : Provider) (e : End) (accepted : Bool) (hc : e.Clien
     cases accepted <;> simp [End.obs, hflag, depositVerdict, Ended.reason]
   | providerOwnClose c => simp [End.ClientCaused] at hc
   | evicted => simp [End.ClientCaused] at hc
+  | nodeStopping => simp [End.ClientCaused] at hc
   | fault f => simp [End.ClientCaused] at hc
 
 /-- The timing assumption is satisfiable for the provoking client: the connection's first SETTINGS ACK
@@ -1038,7 +1259,7 @@ example :
     let ws := [CtlWrite.mk .settingsAck false false, CtlWrite.mk .settingsAck false false]
     let lax : List CtlWrite → Bool := fun _ => false
     (depositVerdict ⟨false, if !lax ws then some .providerClosed else none, false, true, false, none,
-      .unused⟩).1 = false := by decide
+      .unused, false⟩).1 = false := by decide
 
 /-- **Necessity of the close timing (without the new rule).** With the risky marking alone, the
 connection's first SETTINGS ACK — exempt from it — sent with a flipped GCM tag bit makes an RFC 8446
@@ -1048,7 +1269,7 @@ example :
     let p : Provider := ⟨true, true, false, false⟩
     let c : CloseObs := ⟨[CtlWrite.mk .settingsAck false true], some 70, true⟩
     let old : EndObs := ⟨false, if !riskyOnly c then some .providerClosed else none, false, true, false,
-      none, .unused⟩
+      none, .unused, false⟩
     End.ClientCaused p (.providerClosedAfterCtl c) = true ∧ depositVerdict old = (false, .providerClosed) ∧
     afterClientFrames c = true := by decide
 
@@ -1105,7 +1326,7 @@ answer and without a fault (the client left, failed a proof, or provoked an earl
 `min(abandon ceiling, reserved)` = the abandon fee (`_fee` clamp), never less; an eviction that cuts it
 (no deposit paid for it) names `evicted` with the same cost. -/
 theorem claim16_request (r : Req) (h : r.fees.WF) (hsb : r.settledBefore = true) (ev : Bool) :
-    finalizeUnsettled r ⟨false, false, none, ev, true, false⟩ =
+    finalizeUnsettled r ⟨false, false, none, ev, true, false, false⟩ =
       if min r.fees.abandon r.reserved > 0 then
         (if ev then .evicted else .requestAbandoned, min r.fees.abandon r.reserved)
       else (.requestAbandoned, 0) := by
@@ -1119,7 +1340,7 @@ released in full (row 9), for every client-caused end with a request in flight
 (`claim16_deposit` + `row9_exclusive`). Non-vacuity on a concrete request: -/
 example :
     let r : Req := ⟨.chat, ⟨300, 500⟩, false, 9000, 0⟩
-    let l : Last := ⟨r, ⟨false, false, none, false, true, false⟩⟩
+    let l : Last := ⟨r, ⟨false, false, none, false, true, false, false⟩⟩
     endMoney 2000 true (End.earlyCloseUndisclosed.obs true) (some l) =
       (2000, some (.requestAbandoned, 0)) := by decide
 
@@ -1129,8 +1350,8 @@ own client's newer setup. With a deposit held, the deposit pays for it and the r
 none (`connection_deposit_msat` 0) it keeps the abandon fee, as when its client leaves. -/
 theorem evicted_request_pays_as_abandoned :
     let r : Req := ⟨.chat, ⟨300, 5000⟩, false, 9000, 0⟩
-    let fin : FinState := ⟨false, false, none, true, true, false⟩
-    let left : FinState := ⟨false, false, none, false, true, false⟩
+    let fin : FinState := ⟨false, false, none, true, true, false, false⟩
+    let left : FinState := ⟨false, false, none, false, true, false, false⟩
     endMoney 0 false (End.evicted.obs true) (some ⟨r, fin⟩) = (0, some (.evicted, 5000)) ∧
     endMoney 0 false (End.clientGone.obs true) (some ⟨r, left⟩) = (0, some (.requestAbandoned, 5000)) ∧
     endMoney 2000 true (End.evicted.obs true) (some ⟨r, fin⟩) = (2000, some (.evicted, 0)) := by
@@ -1143,12 +1364,12 @@ same whether the connection ended `evicted` or the client left; only the stated 
 deposit held both charge `D` and release the request; with none both keep the abandon fee. -/
 theorem evicted_never_cheaper (D : Nat) (dh : Bool) (r : Req) (fin : FinState)
     (hrel : fin.released = false) (hfs : fin.failedSettlement = false) (hfl : fin.fault = none)
-    (heng : fin.engaged = true) (hdep : fin.depositForRequest = false) :
+    (heng : fin.engaged = true) (hdep : fin.depositForRequest = false) (hq : fin.nodeStopping = false) :
     (endMoney D dh (End.evicted.obs true) (some ⟨r, { fin with evicted := true }⟩)).1 =
       (endMoney D dh (End.clientGone.obs true) (some ⟨r, { fin with evicted := false }⟩)).1 ∧
     ((endMoney D dh (End.evicted.obs true) (some ⟨r, { fin with evicted := true }⟩)).2.map (·.2)) =
       ((endMoney D dh (End.clientGone.obs true) (some ⟨r, { fin with evicted := false }⟩)).2.map (·.2)) := by
-  cases dh <;> simp [endMoney, End.obs, depositVerdict, finalizeUnsettled, hrel, hfs, hfl, heng, hdep] <;> split <;> rfl
+  cases dh <;> simp [endMoney, End.obs, depositVerdict, finalizeUnsettled, hrel, hfs, hfl, heng, hdep, hq] <;> split <;> rfl
 
 /-- **A provoked 4xx settles at the abandon fee, 0 by default** (§8.4, "A request the provider answers"). A request whose body the
 provider rejects (a 400 for a malformed private part of the JSON body) is answered with an error head the

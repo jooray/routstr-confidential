@@ -5,7 +5,7 @@
 
 import type { Framing } from './ctx.ts'
 import { checkH2Offer, type H2OfferBlock } from './h2.ts'
-import { chatBlockProblem, checkImagesBlock, contextLengthsProblem, feesProblem, upstreamModelsProblem } from './offer.ts'
+import { chatBlockProblem, checkImagesBlock, contextLengthsProblem, feesProblem, priceTiersProblem, upstreamModelsProblem } from './offer.ts'
 import { checkHeadTemplate } from './params.ts'
 import { errText, shown, termSafe } from './term.ts'
 
@@ -120,6 +120,8 @@ export function checkOffer(offer: any, policy: OfferPolicy): CheckedOffer {
   if (upstream) refuse(`offer_malformed: ${termSafe(upstream)}`)
   const contexts = contextLengthsProblem(offer)
   if (contexts) refuse(`offer_malformed: ${termSafe(contexts)}`)
+  const tiers = priceTiersProblem(offer)
+  if (tiers) refuse(`offer_malformed: ${termSafe(tiers)}`)
   const fees = feesProblem(offer)
   if (fees) refuse(`offer_malformed: ${termSafe(fees)}`)
   let h2: H2OfferBlock | undefined

@@ -52,6 +52,8 @@ interface Cur {
   upto: number
   streamCredit: number
   released: boolean
+  /** The node lost the provider's connection (`upstream_lost`), and every record received before that is read. */
+  lost?: boolean
   /** We sent a `release` for it: from here it may reach the provider. */
   releaseSent?: boolean
   tReleased?: number
@@ -155,6 +157,12 @@ export class H2Conn {
       this.cur.released = true
       this.cur.tReleased = Date.now()
       this.flushHeldAcks()
+    }
+    // No more of the response will come. The records already here are read
+    // first: they may complete it. A notice only; nothing is settled by it.
+    if (m.type === 'upstream_lost' && this.cur && m.n === this.cur.n) {
+      const cur = this.cur
+      void this.drained().then(() => (cur.lost = true))
     }
   }
 
@@ -636,7 +644,7 @@ export class H2Conn {
     const errored = () => (cur.status ?? 0) >= 400
     const beyond = () => this.goawayBeyond(cur)
     await this.until(() => cur.released || errored() || cur.reset !== undefined || beyond(), `body_released for request ${n}`, 180000)
-    await this.until(() => cur.ended || cur.reset !== undefined || errored() || beyond(), `the response to request ${n}`, 600000)
+    await this.until(() => cur.ended || cur.reset !== undefined || errored() || beyond() || cur.lost === true, `the response to request ${n}`, 600000)
     // A stream the provider refused without processing it (RFC 9113 §8.7):
     // the refusal is disclosed and settled like a 429 (§12.10); the request
     // may run again on another connection.
@@ -654,6 +662,9 @@ export class H2Conn {
     if (!refusalReceipt && beyond() && !errored() && !cur.ended) {
       throw new Error(`the provider's GOAWAY (last stream ${this.goawayLast}) excludes stream ${stream}${cur.upto > 0 ? '' : ' (nothing released)'}`)
     }
+    if (cur.lost && !cur.ended && !refusalReceipt && !errored()) {
+      throw new Error(`the provider's connection was lost before the response to request ${n} was complete: nothing to disclose`)
+    }
     const status = cur.status ?? 0
     let receipt: any
     let ownUsage: any
@@ -663,7 +674,7 @@ export class H2Conn {
       receipt = refusalReceipt
       console.log(`[client ${s.label}] request ${n}: refused by the provider (${cur.refusal!.kind}), settled cost_msats=${receipt.cost_msats}; it may run again elsewhere`)
     } else if (b.image && ((status >= 200 && status < 300) || (ctx.acceptAny && status > 0))) {
-      await this.until(() => cur.ended, 'the end of the stream', 600000)
+      await this.until(() => cur.ended || cur.lost === true, 'the end of the stream', 600000)
       noteDisclosure(s, n, { kind: 'images', imagesMsat: b.image.msatPerImage * b.image.count })
       receipt = await this.settleAccept(cur)
       imageOut = this.imageResult(cur, b.image)

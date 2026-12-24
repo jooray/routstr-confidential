@@ -13,6 +13,7 @@ export const DEPOSIT_RELEASED_REASONS = new Set([
   'node_failure',
   'request_received',
   'provider_refused',
+  'node_stopping',
   // An older node released the deposit of an evicted lone spare under this
   // reason; the current one always charges an evicted unused connection.
   'evicted_released',

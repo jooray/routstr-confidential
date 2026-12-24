@@ -300,5 +300,28 @@ for (const kind of ['goaway', 'rst_stream'] as const) {
   ok(out?.status === 429 && wire.includes('disclose_head') && !conn.cur?.released, `an error head before an early close is disclosed (got: ${out?.message ?? JSON.stringify(out?.status)})`)
 }
 
+// 9. `upstream_lost`: the wait for the response ends once the records already
+//    received are read. An answer they complete is still settled; the notice
+//    for another request, or an unfinished answer, settles nothing.
+for (const [complete, n] of [[true, 1], [false, 1], [false, 2]] as [boolean, number][]) {
+  const { s, conn, wire } = requestRig()
+  let settled = 0
+  conn.settleUsage = async () => {
+    settled++
+    return { receipt: {}, ownUsage: undefined, text: '' }
+  }
+  const r = conn.request(1).catch((e: Error) => e)
+  await opened(conn)
+  conn.onControl({ type: 'body_released', n: 1 })
+  conn.onFrame(fr(FRAME.HEADERS, FLAG.END_HEADERS, 3, Uint8Array.from([0x88])))
+  // The rest is received but not yet decrypted when the notice arrives.
+  s.flushChain = sleep(50).then(() => complete && conn.onFrame(fr(FRAME.DATA, FLAG.END_STREAM, 3)))
+  conn.onControl({ type: 'upstream_lost', n })
+  const out = await Promise.race([r, sleep(1000).then(() => 'waiting')])
+  if (complete) ok(settled === 1 && out?.status === 200, `an answer complete before the loss is settled (got: ${out?.message ?? JSON.stringify(out)})`)
+  else if (n === 2) ok(out === 'waiting', `a notice for another request changes nothing (got: ${out})`)
+  else ok(settled === 0 && String(out).includes('connection was lost') && !wire.includes('disclose_head'), `an unfinished answer ends the wait (got: ${out})`)
+}
+
 console.log(`h2-conn-test: ${checks} checks passed`)
 process.exit(0)

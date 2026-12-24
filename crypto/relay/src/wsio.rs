@@ -13,7 +13,8 @@ pub const BRIDGE_BUF: usize = 4 * 1024 * 1024;
 /// drops the socket and can lose the last protocol message, stalling the peer.
 /// The inbound (WebSocket → duplex) task ends with the bridge: `finish` (or a
 /// drop) aborts it once the outbound pump has drained, so a finished proof
-/// connection holds no task waiting on the peer.
+/// connection holds no task waiting on the peer. The outbound pump is aborted
+/// too when it does not drain in time (a peer that reads nothing).
 pub struct WsBridge {
     out: tokio::task::JoinHandle<()>,
     inbound: tokio::task::AbortHandle,
@@ -23,13 +24,14 @@ impl WsBridge {
     pub async fn finish(mut self) {
         // The peer may be gone; never block a teardown forever.
         let _ = tokio::time::timeout(std::time::Duration::from_secs(5), &mut self.out).await;
-        // `Drop` aborts the inbound task.
+        // `Drop` aborts what is left.
     }
 }
 
 impl Drop for WsBridge {
     fn drop(&mut self) {
         self.inbound.abort();
+        self.out.abort();
     }
 }
 

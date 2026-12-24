@@ -1270,9 +1270,15 @@ impl Party {
             // At most a few garblings at once in the process, whatever the
             // number of sessions (each is a CPU-bound burst).
             let permit = garble_slots().acquire().await.map_err(perr("garbling slot"))?;
+            // The slot goes with the job: dropping this future (the client
+            // left) does not stop the garbling, so it must not free its slot.
             #[allow(unused_mut)]
-            let (k, mut tables) = tokio::task::spawn_blocking(garble_job).await.map_err(perr("garbling task"))?;
-            drop(permit);
+            let (k, mut tables) = tokio::task::spawn_blocking(move || {
+                let (_permit, mut garble_job) = (permit, garble_job);
+                garble_job()
+            })
+            .await
+            .map_err(perr("garbling task"))?;
             #[cfg(test)]
             if let Cheat::CorruptGate(s) | Cheat::CorruptControlBits(s) = cheat {
                 let r = lay.shapes[s].ands.clone();

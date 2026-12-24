@@ -403,6 +403,9 @@ async function fetchOffer(): Promise<void> {
     `[client] offer session_fee_msat=${SESSION_FEE} abandon_fee_msat=${ABANDON_FEE} connection_deposit_msat=${DEPOSIT} ` +
       `idle_timeout_s=${shown(parsed.idle_timeout_s)} rate_surcharge_pct=${shown(parsed.rate_surcharge_pct ?? 0)}`,
   )
+  for (const t of parsed.price_list?.[MODEL]?.tiers ?? []) {
+    console.log(`[client] ${MODEL}: a prompt of more than ${t.above} tokens is billed whole at in=${t.in} cached_in=${t.cached_in} cache_write=${t.cache_write} out=${t.out} msat per 1000 tokens`)
+  }
 }
 
 // ---------------------------------------------------------------------------

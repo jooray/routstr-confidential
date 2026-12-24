@@ -64,6 +64,51 @@ export function contextLengthsProblem(offer: any): string | null {
   return null
 }
 
+/** The smallest `above` of a price tier, and the most tiers of an entry (PROTOCOL-V3.md §12.1). */
+export const MIN_TIER_ABOVE = 32_000
+export const MAX_TIERS = 4
+const RATE_KEYS = ['in', 'cached_in', 'cache_write', 'out'] as const
+
+/**
+ * Why a price entry's `tiers` (the rates of long prompts, §12.1) are refused,
+ * or null: 1 to 4 entries, `above` strictly increasing integers from 32000
+ * and below the model's `context_lengths` number (which must exist), each
+ * with all four rates, finite and not negative.
+ */
+export function priceTiersProblem(offer: any): string | null {
+  for (const [pub, entry] of Object.entries<any>(offer?.price_list ?? {})) {
+    const tiers = entry?.tiers
+    if (tiers === undefined) continue
+    const at = `price_list[${JSON.stringify(pub)}].tiers`
+    if (!Array.isArray(tiers) || tiers.length < 1 || tiers.length > MAX_TIERS) return `${at} is not a list of 1 to ${MAX_TIERS} tiers`
+    const limits = offer.context_lengths
+    const limit = limits && typeof limits === 'object' && Object.hasOwn(limits, pub) ? limits[pub] : undefined
+    if (!Number.isSafeInteger(limit)) return `${at}: context_lengths does not name the model`
+    let last = MIN_TIER_ABOVE - 1
+    for (const t of tiers) {
+      if (t === null || typeof t !== 'object' || Array.isArray(t)) return `${at} has an entry that is not an object`
+      if (!Number.isSafeInteger(t.above) || t.above <= last) return `${at}: the thresholds are not increasing integers from ${MIN_TIER_ABOVE}`
+      if (t.above >= limit) return `${at}: a threshold is not below context_lengths (${limit})`
+      for (const k of RATE_KEYS) {
+        if (typeof t[k] !== 'number' || !Number.isFinite(t[k]) || t[k] < 0) return `${at}: a tier has no valid rate ${k}`
+      }
+      last = t.above
+    }
+  }
+  return null
+}
+
+/**
+ * The rates of a request with this many prompt tokens (cached reads and
+ * writes included): the last tier whose `above` is below it, for all its
+ * tokens; else the entry's own (§12.1). A tier's object has `above`.
+ */
+export function ratesFor(entry: any, promptTokens: number): any {
+  let rates = entry
+  for (const t of Array.isArray(entry?.tiers) ? entry.tiers : []) if (t.above < promptTokens) rates = t
+  return rates
+}
+
 /**
  * Why the offer's fees are refused, or null. Each of `session_fee_msat` and
  * `abandon_fee_msat` is absent (0) or a non-negative integer, and the abandon
@@ -242,12 +287,14 @@ export function tokenCount(v: unknown): number {
  * counted inside `prompt_tokens`. The bound is exactly that formula, in the
  * node's order of operations: writes billed at `in` where the signed
  * `cache_write` is lower, or cached reads billed at `in`, are an overcharge
- * (as the SDK's maxChargeMsats).
+ * (as the SDK's maxChargeMsats). `entry` is the model's price entry: the
+ * prompt's length selects the rates (`ratesFor`).
  */
-export function maxUsageCharge(rates: any, usage: any): number {
+export function maxUsageCharge(entry: any, usage: any): number {
+  const prompt = tokenCount(usage.prompt_tokens)
+  const rates = ratesFor(entry, prompt)
   const inRate = Number(rates.in)
   const outRate = Number(rates.out)
-  const prompt = tokenCount(usage.prompt_tokens)
   const completion = tokenCount(usage.completion_tokens)
   const d = usage.prompt_tokens_details && typeof usage.prompt_tokens_details === 'object' ? usage.prompt_tokens_details : {}
   const cached = Math.min(tokenCount(d.cached_tokens), prompt)

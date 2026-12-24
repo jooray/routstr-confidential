@@ -162,6 +162,9 @@
 #                           (`sidecar_failure`)
 #   h2-received, h11-received  row 7: request 1 is written in full and the client is
 #                           killed: the reservation is charged, D released
+#   h2-node-stop, h11-node-stop  row 14: request 1 is written in full and the node is told to
+#                           stop (SIGTERM, an orderly stop): the reservation and D are released
+#                           (`node_stopping`); the node is started again for the next case
 #   h2-c-suffix …           row 9 (above)
 #   idle-drop               row 10: opened and left idle: D charged (`idle`), signed
 #   setup-timeout           row 11 (CU_SLOW=1): armed and left for 600 s: D charged
@@ -448,6 +451,7 @@ wait_for() {
 #   topup         when the driver reports a 402 refusal, add funds to the key
 #   offer         after the first receipt, change the node's idle timeout (a new offer)
 #   kill-driver   kill the driver when it sees `body_released`
+#   stop-node     stop the node (SIGTERM) when the driver sees `body_released`, then start it again
 #   kill-sidecar  kill the sidecar when the connection head is written
 #   evict-lone    the case's armed connection held unused (stdin silent); two more armed at a
 #                 second address (`side` h1, h2); once all are past the minimum age and their
@@ -482,6 +486,8 @@ run_case() {
       ( wait_for "$OUT/$id.out" 'receipt 1:' "$CASE_TIMEOUT" && set_idle "$((IDLE + 1))" ) & watcher=$! ;;
     kill-driver)
       ( wait_for "$OUT/$id.err" '<- body_released' "$CASE_TIMEOUT" && pkill -9 -f -- "--auth sk-$key" ) & watcher=$! ;;
+    stop-node)
+      ( wait_for "$OUT/$id.err" '<- body_released' "$CASE_TIMEOUT" && kill -TERM "$NODE_PID" ) & watcher=$! ;;
     kill-sidecar)
       ( wait_for "$OUT/$id.err" '<- head_written' "$CASE_TIMEOUT" && kill -9 "$SIDECAR_PID" ) & watcher=$! ;;
     hold) limit=700 ;;
@@ -509,6 +515,7 @@ run_case() {
   if [ -n "$watcher" ] && [ "$hook" != evict-lone ] && [ "$hook" != evict-own ]; then kill "$watcher" 2>/dev/null || true; fi
   if [ -n "$watcher" ]; then wait "$watcher" 2>/dev/null || true; fi
   if [ "$hook" = offer ]; then set_idle "$IDLE"; fi
+  if [ "$hook" = stop-node ]; then stop "$NODE_PID"; NODE_PID=""; start_node; wait_priced; fi
   # The signed offer after the case, too: a receipt's rates are one of the two.
   fetch_offer > "$OUT/$id.offer-after.json" 2>/dev/null || cp "$OUT/$id.offer.json" "$OUT/$id.offer-after.json"
   if [ "$hook" = topup ] && ! grep -q '^REFUSED_WAIT' "$OUT/$id.out"; then topup=0; fi
@@ -658,6 +665,8 @@ run_case armed-drop    "unused:unused"                       "$B" none -- --http
 run_case idle-drop     "unused:idle"                         "$B" none -- --http 2 --requests 0 --linger-ms "$(((IDLE + 20) * 1000))"
 run_case h2-received   "received:2"                          "$B" kill-driver -- --http 2 --max-tokens 600 --prompt 'Write a 400 word essay about rivers.'
 run_case h11-received  "received:1.1"                        "$B" kill-driver -- --http 1.1 --max-tokens 600 --prompt 'Write a 400 word essay about rivers.'
+run_case h2-node-stop  "stopping:2"                          "$B" stop-node -- --http 2 --max-tokens 600 --prompt 'Write a 400 word essay about rivers.'
+run_case h11-node-stop "stopping:1.1"                        "$B" stop-node -- --http 1.1 --max-tokens 600 --prompt 'Write a 400 word essay about rivers.'
 run_case legacy-v2     "legacy"                              "$B" none -- --legacy-v2-socket
 run_case legacy-no-v   "legacy"                              "$B" none -- --legacy-v2-socket --legacy-no-v
 # A 2PC client that stays silent after its tag and salt gets no garbled table.
