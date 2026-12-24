@@ -14,15 +14,18 @@
 (*                                                                         *)
 (* One session task handles one message at a time, and `pump` (flush, then *)
 (* next_batch) runs to completion inside the handler. The model keeps that *)
-(* atomicity with `pc`: while pc # "idle" only the pump's internal steps   *)
-(* run.                                                                    *)
+(* atomicity with `pc`: while pc = "flush" only the pump's steps run. The  *)
+(* provider does not wait for it: with InFlight, what it sends, and its    *)
+(* close, may come while the pump writes, and wait in `inq` until the      *)
+(* session task reads them (evt_rx).                                       *)
 (*                                                                         *)
 (* Abstractions. Bytes and crypto are gone: a record is its kind, its      *)
 (* request and whether a π_WIN verified it. A disclosure carries the       *)
 (* server record it names; π_WIN/π_C3S soundness is assumed, so a client   *)
 (* can only disclose what the provider sent. Time is not modelled (the     *)
-(* GOAWAY window rules are in GoawayMarks.tla); a GOAWAY here refuses      *)
-(* exactly the streams above its last-stream-id.                           *)
+(* GOAWAY window rules are functions in ../Routstr/Money.lean): a GOAWAY   *)
+(* here refuses exactly the streams above its last-stream-id, whenever it  *)
+(* arrived, so the model accepts more GOAWAYs than the sidecar.            *)
 (*                                                                         *)
 (* Two client models: Honest = FALSE, any message in any order (safety);   *)
 (* Honest = TRUE, a client that follows the protocol, for the invariant    *)
@@ -36,9 +39,13 @@ CONSTANTS
     MaxCtl,         \* control records over the connection's life (CTL_BURST, no refill)
     MaxSrv,         \* server application records the provider may send
     Honest,         \* TRUE: protocol-following client
-    HonestWaitsBeforeHead,   \* the honest client waits for its records' proofs before disclose_head (SDK does)
-    HonestWaitsBeforeAccept, \* ... and before accept (SDK does not: connection.ts settleAccept)
-    SloppyProvider, \* TRUE: provider may RST_STREAM an idle stream (RFC 9113 §6.4 forbids it)
+    HonestWaitsBeforeHead,   \* the honest client waits for its records' proofs before disclose_head
+    HonestWaitsBeforeAccept, \* ... and before accept (the SDK and the web client now do both)
+    SloppyProvider, \* TRUE: provider may RST_STREAM an idle stream (RFC 9113 §6.4 forbids it),
+                    \* or call a stream refused that it has answered
+    InFlight,       \* TRUE: the provider's records and close may come while the pump writes
+    WriteFixed,     \* TRUE: the 2026-12-24 sidecar (after a failed write it reads on until the
+                    \* provider's close; before, it ended the session with `error`)
     SidecarFixed    \* TRUE: the 2026-12-18 sidecar (a deferred accept/disclose_head proves the
                     \* records queued behind it first; a RST_STREAM refuses only from S_k on)
 
@@ -52,29 +59,32 @@ NoReq == [active |-> FALSE, n |-> 0, kind |-> "chat", ndata |-> 0, recs |-> 0,
 VARIABLES
     phase,          \* "open" | "closed"
     why,            \* why the connection ended
-    pc,             \* "idle" | "flush" | "batch": pump in progress
+    pc,             \* "idle" | "flush": pump in progress
     settingsSeen,
     requests,       \* number of the last accepted request
     req,            \* the request in flight (NoReq when none)
     queue,          \* Seq of [k: "hdr"|"data"|"ack"|"risky"|"rst", n, idx, proven]
     win,            \* "none" | "rec" | "err" | "ref": π_WIN in flight
-    winN,           \* records the records batch covers
+    winN,           \* records the records batch covers (0 when none runs)
     c3s,            \* a π_C3S in flight
     deferred,       \* "none" | "head" | "reset" | "accept"
     deferredRec,    \* the server record the deferred disclosure names
     ctlCount,       \* control records accepted
     srv,            \* Seq of [k: "resp"|"err"|"rst"|"goaway"|"ping", n] from the provider
+    inq,            \* sent by the provider, not yet read by the session task
+    netClosed,      \* the provider has closed (tcpClosed: the session task has read that)
+    writeDead,      \* a write to the provider failed: nothing more is written
     tcpClosed,
     closedEarly,
     closedEarlyClient,
     owedPing,       \* provider PINGs not yet answered (honest client bookkeeping)
-    wire,           \* ghost: Seq of [k, n, afterAnswer] written to the provider
-    settled,        \* ghost: Seq of [n, how]
-    bodyRel         \* ghost: set of n with body_released sent
+    wire,           \* ghost: Seq of [k, n] written to the provider
+    settled         \* ghost: Seq of [n, how]
 
 vars == <<phase, why, pc, settingsSeen, requests, req, queue, win, winN, c3s,
           deferred, deferredRec, ctlCount, srv, tcpClosed, closedEarly,
-          closedEarlyClient, owedPing, wire, settled, bodyRel>>
+          closedEarlyClient, owedPing, wire, settled, inq, netClosed, writeDead>>
+net == <<inq, netClosed, writeDead>>
 
 -----------------------------------------------------------------------------
 Range(s) == {s[i] : i \in DOMAIN s}
@@ -90,6 +100,9 @@ RequestProven == req.active /\ req.complete /\
 OnWire(k, n) == \E i \in DOMAIN wire : wire[i].k = k /\ wire[i].n = n
 WiredRecs(n) == Cardinality({i \in DOMAIN wire : wire[i].k \in ReqKinds /\ wire[i].n = n})
 HdrOnWire(n) == OnWire("hdr", n)
+\* All the provider has sent, read by the session task or not.
+All == srv \o inq
+Answered(n) == \E i \in DOMAIN All : All[i].n = n /\ All[i].k \in {"resp", "err"}
 \* Highest stream whose HEADERS reached the provider (its GOAWAY last-stream-id).
 LastStream == IF \E n \in 1..MaxReq : HdrOnWire(n)
               THEN CHOOSE n \in 1..MaxReq : HdrOnWire(n) /\ \A m \in 1..MaxReq : HdrOnWire(m) => m <= n
@@ -100,7 +113,7 @@ Fail(reason) ==
     /\ phase' = "closed" /\ why' = reason /\ pc' = "idle"
     /\ UNCHANGED <<settingsSeen, requests, req, queue, win, winN, c3s, deferred,
                    deferredRec, ctlCount, srv, tcpClosed, closedEarly,
-                   closedEarlyClient, owedPing, wire, settled, bodyRel>>
+                   closedEarlyClient, owedPing, wire, settled, net>>
 
 Ready == phase = "open" /\ pc = "idle"
 
@@ -123,7 +136,7 @@ SettingsSeenMsg ==
     /\ settingsSeen' = TRUE /\ pc' = "flush"
     /\ UNCHANGED <<phase, why, requests, req, queue, win, winN, c3s, deferred,
                    deferredRec, ctlCount, srv, tcpClosed, closedEarly,
-                   closedEarlyClient, owedPing, wire, settled, bodyRel>>
+                   closedEarlyClient, owedPing, wire, settled, net>>
 
 HonestMayRequest == ~req.active /\ settingsSeen /\ ~tcpClosed /\ requests < MaxReq
 
@@ -138,12 +151,9 @@ RequestMsg(kind, d) ==
             /\ pc' = "flush"
             /\ UNCHANGED <<phase, why, settingsSeen, queue, win, winN, c3s, deferred,
                            deferredRec, ctlCount, srv, tcpClosed, closedEarly,
-                           closedEarlyClient, owedPing, wire, settled, bodyRel>>
+                           closedEarlyClient, owedPing, wire, settled, net>>
 
 \* The next record of the request (HEADERS first, then DATA).
-\* An honest client stops sending its body once the provider answered.
-Answered(n) == \E i \in DOMAIN srv : srv[i].n = n /\ srv[i].k \in {"resp", "err"}
-Stopped(n) == Answered(n) \/ \E i \in DOMAIN srv : (srv[i].k = "rst" /\ srv[i].n = n)
 RecordMsg ==
     /\ Ready
     \* (The SDK drains the whole body before it discloses an answer.)
@@ -156,7 +166,7 @@ RecordMsg ==
             /\ pc' = "flush"
             /\ UNCHANGED <<phase, why, settingsSeen, requests, win, winN, c3s, deferred,
                            deferredRec, ctlCount, srv, tcpClosed, closedEarly,
-                           closedEarlyClient, owedPing, wire, settled, bodyRel>>
+                           closedEarlyClient, owedPing, wire, settled, net>>
 
 \* A control record (ctl + its record). "ack" = an exempt one (the first
 \* SETTINGS ACK, or a PING ACK owed to the provider); "risky" = any other
@@ -174,7 +184,7 @@ CtlMsg(c) ==
             /\ pc' = "flush"
             /\ UNCHANGED <<phase, why, settingsSeen, requests, req, win, winN, c3s, deferred,
                            deferredRec, srv, tcpClosed, closedEarly, closedEarlyClient,
-                           wire, settled, bodyRel>>
+                           wire, settled, net>>
 
 ReleaseMsg(u) ==
     /\ Ready /\ req.active
@@ -184,7 +194,7 @@ ReleaseMsg(u) ==
     /\ pc' = "flush"
     /\ UNCHANGED <<phase, why, settingsSeen, requests, queue, win, winN, c3s, deferred,
                    deferredRec, ctlCount, srv, tcpClosed, closedEarly,
-                   closedEarlyClient, owedPing, wire, settled, bodyRel>>
+                   closedEarlyClient, owedPing, wire, settled, net>>
 
 \* disclose (chat usage, π_C3S): needs body_released and a response of the
 \* request's stream inside its interval. Not deferred.
@@ -199,7 +209,7 @@ DiscloseMsg(i) ==
             /\ pc' = "flush"
             /\ UNCHANGED <<phase, why, settingsSeen, requests, queue, win, winN, deferred,
                            deferredRec, ctlCount, srv, tcpClosed, closedEarly,
-                           closedEarlyClient, owedPing, wire, settled, bodyRel>>
+                           closedEarlyClient, owedPing, wire, settled, net>>
 
 \* --- the three disclosures that wait for a records π_WIN -----------------
 
@@ -216,11 +226,14 @@ DoHead ==
 \* the request's stream lies in it. The client picks the latest start.
 WalkClean(i) == \A j \in (IF req.sk # 0 /\ req.sk <= i THEN req.sk ELSE i)..i :
                     ~(srv[j].n = req.n /\ srv[j].k \in {"resp", "err"})
-ResetOK(i) == /\ win = "none" /\ req.active /\ req.usage = "none"
-              /\ ~req.ctlWritten
-              /\ \/ (srv[i].k = "rst" /\ srv[i].n = req.n) /\ req.sk # 0 /\ i > req.okRec /\ (SidecarFixed => i >= req.sk)
-                 \/ srv[i].k = "goaway" /\ srv[i].n < req.n /\ i > req.okRec
-              /\ WalkClean(i)
+\* A RST_STREAM counts only from S_k on (SidecarFixed). The mark of a control
+\* record written inside the request (ctl_written) stops a GOAWAY only.
+Refuses(i) ==
+    /\ \/ /\ srv[i].k = "rst" /\ srv[i].n = req.n /\ req.sk # 0 /\ i > req.okRec
+          /\ (SidecarFixed => i >= req.sk)
+       \/ srv[i].k = "goaway" /\ srv[i].n < req.n /\ ~req.ctlWritten
+    /\ WalkClean(i)
+ResetOK(i) == win = "none" /\ req.active /\ req.usage = "none" /\ Refuses(i)
 DoReset ==
     /\ req' = [req EXCEPT !.usage = "ref",
                           !.sk = IF req.sk = 0 THEN Len(srv) + 1 ELSE req.sk]
@@ -236,10 +249,7 @@ AcceptOK == /\ win = "none" /\ AllProven /\ req.active /\ req.kind = "img"
 HonestWaits == HonestWaitsBeforeHead => (win = "none" /\ AllProven /\ req.complete)
 HonestHead(i)  == HonestWaits /\ i \in DOMAIN srv /\ req.active /\ (srv[i].k = "err" /\ srv[i].n = req.n)
                   /\ req.sk # 0 /\ i >= req.sk /\ req.usage = "none"
-HonestReset(i) == i \in DOMAIN srv /\ req.active /\ req.usage = "none" /\ i > req.okRec
-                  /\ (\/ (srv[i].k = "rst" /\ srv[i].n = req.n) /\ req.sk # 0 /\ (SidecarFixed => i >= req.sk)
-                      \/ srv[i].k = "goaway" /\ srv[i].n < req.n)
-                  /\ WalkClean(i)
+HonestReset(i) == i \in DOMAIN srv /\ req.active /\ req.usage = "none" /\ Refuses(i)
 HonestAccept   == (HonestWaitsBeforeAccept => (win = "none" /\ AllProven)) /\ req.active /\ req.kind = "img" /\ req.released /\ req.usage = "none"
                   /\ \E i \in DOMAIN srv : (srv[i].k = "resp" /\ srv[i].n = req.n) /\ i >= req.sk
 
@@ -248,11 +258,11 @@ DeferIt(m, i) ==
     ELSE /\ deferred' = m /\ deferredRec' = i /\ pc' = "flush"
          /\ UNCHANGED <<phase, why, settingsSeen, requests, req, queue, win, winN, c3s,
                         ctlCount, srv, tcpClosed, closedEarly, closedEarlyClient,
-                        owedPing, wire, settled, bodyRel>>
+                        owedPing, wire, settled, net>>
 
 KeepOnDisclose == UNCHANGED <<phase, why, settingsSeen, requests, queue, winN, c3s,
                               ctlCount, srv, tcpClosed, closedEarly, closedEarlyClient,
-                              owedPing, wire, settled, bodyRel>>
+                              owedPing, wire, settled, net>>
 
 DiscloseHeadMsg(i) ==
     /\ Ready /\ i \in DOMAIN srv
@@ -278,7 +288,7 @@ AcceptMsg ==
             THEN /\ SettleNow("flat") /\ pc' = "flush"
                  /\ UNCHANGED <<settingsSeen, requests, queue, win, winN, c3s, deferred,
                                 deferredRec, ctlCount, srv, tcpClosed, closedEarly,
-                                closedEarlyClient, owedPing, wire, bodyRel>>
+                                closedEarlyClient, owedPing, wire, net>>
             ELSE Fail("accept_refused")
 
 -----------------------------------------------------------------------------
@@ -295,31 +305,28 @@ ProveRecords ==
     /\ Ready /\ win = "rec"
     /\ LET q2 == MarkProven(queue, winN) IN
        IF deferred = "none"
-       THEN /\ queue' = q2 /\ win' = "none" /\ pc' = "flush"
-            /\ UNCHANGED <<phase, why, settingsSeen, requests, req, winN, c3s, deferred,
+       THEN /\ queue' = q2 /\ win' = "none" /\ winN' = 0 /\ pc' = "flush"
+            /\ UNCHANGED <<phase, why, settingsSeen, requests, req, c3s, deferred,
                            deferredRec, ctlCount, srv, tcpClosed, closedEarly,
-                           closedEarlyClient, owedPing, wire, settled, bodyRel>>
+                           closedEarlyClient, owedPing, wire, settled, net>>
        ELSE IF SidecarFixed /\ deferred \in {"head", "accept"}
                /\ ~(\A j \in DOMAIN q2 : q2[j].proven) /\ ~(req.active /\ ~req.complete)
        \* prove_rest_first: the records queued behind the disclosure get a
        \* π_WIN of their own; the disclosure keeps waiting, nothing is written.
        THEN /\ queue' = q2 /\ win' = "rec"
-            /\ winN' = Cardinality({j \in DOMAIN q2 : ~q2[j].proven})
+            /\ winN' \in 1..Cardinality({j \in DOMAIN q2 : ~q2[j].proven})
             /\ UNCHANGED <<phase, why, pc, settingsSeen, requests, req, c3s, deferred,
                            deferredRec, ctlCount, srv, tcpClosed, closedEarly,
-                           closedEarlyClient, owedPing, wire, settled, bodyRel>>
-       ELSE /\ deferred' = "none"
-            /\ UNCHANGED <<winN, c3s, ctlCount, srv, tcpClosed, closedEarly,
-                           closedEarlyClient, owedPing, wire, bodyRel, settingsSeen, requests>>
+                           closedEarlyClient, owedPing, wire, settled, net>>
+       ELSE /\ deferred' = "none" /\ winN' = 0
+            /\ UNCHANGED <<c3s, ctlCount, srv, tcpClosed, closedEarly,
+                           closedEarlyClient, owedPing, wire, net, settingsSeen, requests>>
             /\ LET i == deferredRec
                    allp == \A j \in DOMAIN q2 : q2[j].proven
                    headOK == /\ allp /\ ~(closedEarly /\ closedEarlyClient)
                              /\ req.active /\ req.sk # 0 /\ req.usage = "none"
                              /\ i >= req.sk /\ (srv[i].k = "err" /\ srv[i].n = req.n)
-                   resetOK == /\ req.active /\ req.usage = "none" /\ ~req.ctlWritten
-                              /\ \/ (srv[i].k = "rst" /\ srv[i].n = req.n) /\ req.sk # 0 /\ i > req.okRec /\ (SidecarFixed => i >= req.sk)
-                                 \/ srv[i].k = "goaway" /\ srv[i].n < req.n /\ i > req.okRec
-                              /\ WalkClean(i)
+                   resetOK == req.active /\ req.usage = "none" /\ Refuses(i)
                    acceptOK == /\ allp /\ req.active /\ req.kind = "img"
                                /\ req.released /\ req.usage = "none"
                IN CASE deferred = "head" ->
@@ -353,7 +360,7 @@ ProveWinAnswer ==
     /\ SettleNow(win)
     /\ UNCHANGED <<pc, settingsSeen, requests, queue, winN, c3s, deferred, deferredRec,
                    ctlCount, srv, tcpClosed, closedEarly, closedEarlyClient, owedPing,
-                   wire, bodyRel>>
+                   wire, net>>
 
 ProveC3s ==
     /\ Ready /\ c3s
@@ -361,7 +368,7 @@ ProveC3s ==
     /\ SettleNow("usage")
     /\ UNCHANGED <<pc, settingsSeen, requests, queue, win, winN, deferred, deferredRec,
                    ctlCount, srv, tcpClosed, closedEarly, closedEarlyClient, owedPing,
-                   wire, bodyRel>>
+                   wire, net>>
 
 ProofFail ==
     /\ Ready /\ ~Honest /\ (win # "none" \/ c3s)
@@ -372,68 +379,94 @@ ProofFail ==
 
 Front == Head(queue)
 FrontWritable ==
-    /\ queue # << >> /\ Front.proven /\ ~tcpClosed
+    /\ queue # << >> /\ Front.proven /\ ~tcpClosed /\ ~writeDead
     /\ Front.k \in ReqKinds =>
           /\ RequestProven
           /\ Front.idx <= req.upto
           /\ req.usage = "none"
 
+\* What a write marks before it is tried: S_k, and the control record written
+\* inside a request that is not yet written in full.
+Marked == IF Front.k \in ReqKinds
+          THEN [req EXCEPT !.sk = IF req.sk = 0 THEN Len(srv) + 1 ELSE @]
+          ELSE IF req.active /\ ~req.released /\ Front.k # "ack"
+          THEN [req EXCEPT !.ctlWritten = TRUE] ELSE req
+
 WriteFront ==
     /\ phase = "open" /\ pc = "flush" /\ FrontWritable
     /\ queue' = Tail(queue)
-    /\ wire' = Append(wire, [k |-> Front.k, n |-> Front.n,
-                             afterAnswer |-> (Front.k \in ReqKinds /\ Answered(Front.n))])
-    /\ IF Front.k \in ReqKinds
-       THEN LET first == req.written = 0
-                done  == req.complete /\ req.written + 1 = req.recs
-            IN /\ req' = [req EXCEPT !.written = @ + 1,
-                                     !.sk = IF first THEN Len(srv) + 1 ELSE @,
-                                     !.released = done]
-               /\ bodyRel' = IF done THEN bodyRel \cup {req.n} ELSE bodyRel
-       ELSE /\ req' = IF req.active /\ ~req.released /\ Front.k # "ack"
-                      THEN [req EXCEPT !.ctlWritten = TRUE] ELSE req
-            /\ UNCHANGED bodyRel
+    /\ wire' = Append(wire, [k |-> Front.k, n |-> Front.n])
+    /\ req' = IF Front.k \in ReqKinds
+              THEN [Marked EXCEPT !.written = @ + 1,
+                                  !.released = req.complete /\ req.written + 1 = req.recs]
+              ELSE Marked
     /\ UNCHANGED <<phase, why, pc, settingsSeen, requests, win, winN, c3s, deferred,
                    deferredRec, ctlCount, srv, tcpClosed, closedEarly, closedEarlyClient,
-                   owedPing, settled>>
+                   owedPing, settled, net>>
 
-FlushDone ==
+\* A write to a provider that has closed may fail (a reset). The record counts
+\* as not written and nothing more is written; the session goes on, reads what
+\* the provider sent, and then its close (write_record, write_dead).
+WriteFails ==
+    /\ phase = "open" /\ pc = "flush" /\ FrontWritable /\ netClosed
+    /\ IF WriteFixed
+       THEN /\ writeDead' = TRUE /\ queue' = Tail(queue) /\ req' = Marked
+            /\ UNCHANGED <<phase, why, pc, settingsSeen, requests, win, winN, c3s, deferred,
+                           deferredRec, ctlCount, srv, tcpClosed, closedEarly,
+                           closedEarlyClient, owedPing, wire, settled, inq, netClosed>>
+       ELSE Fail("upstream_write_failed")
+
+\* Nothing more to write: the next π_WIN batch starts (next_batch), as many of
+\* the unproven records, in order, as fit one proof.
+PumpDone ==
     /\ phase = "open" /\ pc = "flush" /\ ~FrontWritable
-    /\ pc' = "batch"
-    /\ UNCHANGED <<phase, why, settingsSeen, requests, req, queue, win, winN, c3s,
-                   deferred, deferredRec, ctlCount, srv, tcpClosed, closedEarly,
-                   closedEarlyClient, owedPing, wire, settled, bodyRel>>
-
-NextBatch ==
-    /\ phase = "open" /\ pc = "batch"
     /\ IF win = "none" /\ ~(req.active /\ ~req.complete) /\ UnprovenCount > 0
-       THEN win' = "rec" /\ winN' = UnprovenCount
+       THEN win' = "rec" /\ winN' \in 1..UnprovenCount
        ELSE UNCHANGED <<win, winN>>
     /\ pc' = "idle"
     /\ UNCHANGED <<phase, why, settingsSeen, requests, req, queue, c3s, deferred,
                    deferredRec, ctlCount, srv, tcpClosed, closedEarly, closedEarlyClient,
-                   owedPing, wire, settled, bodyRel>>
+                   owedPing, wire, settled, net>>
 
 -----------------------------------------------------------------------------
 (* The provider                                                            *)
 
+\* Without InFlight the session task reads a record in the step that sends it.
 SrvSend(rec) ==
-    /\ Ready /\ ~tcpClosed /\ Len(srv) < MaxSrv
-    /\ srv' = Append(srv, rec)
-    /\ owedPing' = IF rec.k = "ping" THEN owedPing + 1 ELSE owedPing
+    /\ phase = "open" /\ ~netClosed /\ ~tcpClosed /\ Len(All) < MaxSrv
+    /\ IF InFlight
+       THEN inq' = Append(inq, rec) /\ UNCHANGED <<srv, owedPing>>
+       ELSE /\ pc = "idle" /\ srv' = Append(srv, rec) /\ UNCHANGED inq
+            /\ owedPing' = IF rec.k = "ping" THEN owedPing + 1 ELSE owedPing
     /\ UNCHANGED <<phase, why, pc, settingsSeen, requests, req, queue, win, winN, c3s,
                    deferred, deferredRec, ctlCount, tcpClosed, closedEarly,
-                   closedEarlyClient, wire, settled, bodyRel>>
+                   closedEarlyClient, wire, settled, netClosed, writeDead>>
+
+NetRecv ==
+    /\ Ready /\ inq # << >>
+    /\ srv' = Append(srv, Head(inq)) /\ inq' = Tail(inq)
+    /\ owedPing' = IF Head(inq).k = "ping" THEN owedPing + 1 ELSE owedPing
+    /\ UNCHANGED <<phase, why, pc, settingsSeen, requests, req, queue, win, winN, c3s,
+                   deferred, deferredRec, ctlCount, tcpClosed, closedEarly,
+                   closedEarlyClient, wire, settled, netClosed, writeDead>>
+
+NetClose ==
+    /\ InFlight /\ phase = "open" /\ ~netClosed
+    /\ netClosed' = TRUE
+    /\ UNCHANGED <<phase, why, pc, settingsSeen, requests, req, queue, win, winN, c3s,
+                   deferred, deferredRec, ctlCount, srv, tcpClosed, closedEarly,
+                   closedEarlyClient, owedPing, wire, settled, inq, writeDead>>
 
 \* A full response once it has the whole request; an error head from the
 \* HEADERS alone; a reset of a stream it saw (or any, when sloppy); a GOAWAY
 \* naming the last stream it saw; a PING. Never answers a stream above a
-\* GOAWAY's last-stream-id, nor one it reset.
-GoneAway(n) == \E i \in DOMAIN srv : srv[i].k = "goaway" /\ srv[i].n < n
+\* GOAWAY's last-stream-id, nor one it reset. ("rst" is the refusing form,
+\* REFUSED_STREAM; a sloppy provider may send it for a stream it answered.)
+GoneAway(n) == \E i \in DOMAIN All : All[i].k = "goaway" /\ All[i].n < n
 \* A reset of a stream the provider had opened ends it; a sloppy provider's
 \* reset of an idle stream (before its HEADERS) does not stop it from
 \* answering the HEADERS that come later.
-ResetBy(n) == \E i \in DOMAIN srv : srv[i].k = "rst" /\ srv[i].n = n /\ srv[i].open
+ResetBy(n) == \E i \in DOMAIN All : All[i].k = "rst" /\ All[i].n = n /\ All[i].open
 Provider ==
     \/ \E n \in 1..MaxReq :
           /\ ~GoneAway(n) /\ ~ResetBy(n) /\ ~Answered(n)
@@ -443,14 +476,17 @@ Provider ==
              \/ HdrOnWire(n) /\ SrvSend([k |-> "rst", n |-> n, open |-> TRUE])
              \/ SloppyProvider /\ ~HdrOnWire(n) /\ req.active /\ req.n = n
                 /\ SrvSend([k |-> "rst", n |-> n, open |-> FALSE])
+    \/ \E n \in 1..MaxReq : SloppyProvider /\ Answered(n) /\ ~ResetBy(n)
+                             /\ SrvSend([k |-> "rst", n |-> n, open |-> TRUE])
     \/ SrvSend([k |-> "goaway", n |-> LastStream, open |-> TRUE])
     \* H10: the provider's PINGs stay within the control-record allowance.
-    \/ Cardinality({i \in DOMAIN srv : srv[i].k = "ping"}) < MaxCtl
+    \/ Cardinality({i \in DOMAIN All : All[i].k = "ping"}) < MaxCtl
        /\ SrvSend([k |-> "ping", n |-> 0, open |-> TRUE])
 
-\* The provider closes the connection (tcp_closed).
+\* The provider's close is read, after all it sent (tcp_closed).
 TcpClose ==
     /\ Ready /\ ~tcpClosed
+    /\ (InFlight => netClosed /\ inq = << >>)
     /\ tcpClosed' = TRUE
     /\ IF ~req.active
        THEN phase' = "closed" /\ why' = "upstream_closed"
@@ -460,7 +496,7 @@ TcpClose ==
             /\ UNCHANGED <<phase, why>>
        ELSE UNCHANGED <<phase, why, closedEarly, closedEarlyClient>>
     /\ UNCHANGED <<pc, settingsSeen, requests, req, queue, win, winN, c3s, deferred,
-                   deferredRec, ctlCount, srv, owedPing, wire, settled, bodyRel>>
+                   deferredRec, ctlCount, srv, owedPing, wire, settled, net>>
 
 \* A deadline: the 60 s REFUSAL_GRACE after an early close, or a request's
 \* 600 s limit. An honest client does not let its own limits pass.
@@ -470,7 +506,7 @@ Timeout ==
     /\ phase' = "closed" /\ why' = IF closedEarly THEN "closed_early" ELSE "time_limit"
     /\ UNCHANGED <<pc, settingsSeen, requests, req, queue, win, winN, c3s, deferred,
                    deferredRec, ctlCount, srv, tcpClosed, closedEarly, closedEarlyClient,
-                   owedPing, wire, settled, bodyRel>>
+                   owedPing, wire, settled, net>>
 
 -----------------------------------------------------------------------------
 Init ==
@@ -480,7 +516,8 @@ Init ==
     /\ deferred = "none" /\ deferredRec = 0 /\ ctlCount = 0
     /\ srv = << >> /\ tcpClosed = FALSE /\ closedEarly = FALSE
     /\ closedEarlyClient = FALSE /\ owedPing = 0
-    /\ wire = << >> /\ settled = << >> /\ bodyRel = {}
+    /\ wire = << >> /\ settled = << >>
+    /\ inq = << >> /\ netClosed = FALSE /\ writeDead = FALSE
 
 Next ==
     \/ SettingsSeenMsg
@@ -491,8 +528,8 @@ Next ==
     \/ \E i \in 1..MaxSrv : DiscloseMsg(i) \/ DiscloseHeadMsg(i) \/ DiscloseResetMsg(i)
     \/ AcceptMsg
     \/ ProveRecords \/ ProveWinAnswer \/ ProveC3s \/ ProofFail
-    \/ WriteFront \/ FlushDone \/ NextBatch
-    \/ Provider \/ TcpClose \/ Timeout
+    \/ WriteFront \/ WriteFails \/ PumpDone
+    \/ Provider \/ NetRecv \/ NetClose \/ TcpClose \/ Timeout
 
 Spec == Init /\ [][Next]_vars
 
@@ -501,7 +538,7 @@ Spec == Init /\ [][Next]_vars
 
 TypeOK ==
     /\ phase \in {"open", "closed"}
-    /\ pc \in {"idle", "flush", "batch"}
+    /\ pc \in {"idle", "flush"}
     /\ win \in {"none", "rec", "err", "ref"}
     /\ deferred \in {"none", "head", "reset", "accept"}
     /\ requests \in 0..MaxReq
@@ -538,9 +575,12 @@ NoWriteAfterDisclosureAct ==
         \A i \in (DOMAIN wire') \ (DOMAIN wire) :
             ~(wire'[i].k \in ReqKinds /\ wire'[i].n = req.n)]_vars
 
+\* Nothing is written after a write that failed.
+NoWriteAfterFailedWrite == [][writeDead => wire' = wire]_vars
+
 \* body_released only for a request whose every record reached the provider.
-BodyReleasedMeansAllWritten ==
-    \A n \in bodyRel : \E i \in DOMAIN wire : wire[i].k \in ReqKinds /\ wire[i].n = n
+ReleasedOnlyWhenWhole ==
+    req.active /\ req.released => WiredRecs(req.n) = 1 + req.ndata
 
 \* An error head or refusal ends the connection; nothing settles after it.
 AnswerClosesConnection ==
@@ -557,7 +597,7 @@ EarlyCloseSettlesOnlyByProof ==
 RefusalMeansNoAnswer ==
     \A i \in DOMAIN settled :
         settled[i].how = "ref" =>
-            ~\E j \in DOMAIN srv : srv[j].n = settled[i].n /\ srv[j].k \in {"resp", "err"}
+            ~Answered(settled[i].n)
 
 \* The sidecar never ends an honest client's connection with an error of the
 \* client's (S2: deferred disclosure behind a control record).
@@ -566,6 +606,14 @@ ClientErrors == {"request_out_of_order", "record_outside_request", "control_refu
                  "disclose_reset_refused", "accept_refused", "proof_failed",
                  "deferred_head_refused", "deferred_reset_refused", "deferred_accept_refused"}
 HonestNeverErrors == Honest => why \notin ClientErrors
+
+\* A session does not end with its request unsettled while an answer the client
+\* could prove (an error head, a GOAWAY that refuses it) waits to be read.
+NoLostAnswer ==
+    Honest /\ phase = "closed" /\ req.active =>
+        \A i \in DOMAIN inq :
+            /\ ~(inq[i].k = "err" /\ inq[i].n = requests)
+            /\ ~(inq[i].k = "goaway" /\ inq[i].n < requests)
 
 \* Settlements are sequential and name requests in order.
 SettlementsInOrder ==

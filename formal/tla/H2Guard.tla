@@ -24,6 +24,9 @@
 (* Counted (H2Guard::failed): row 1 hello unanswered, row 2 no h2 ALPN,   *)
 (* row 3 closed_on_head: no response, no client record written, head     *)
 (* written < HeadPrompt after tFirst, close < OpenWindow after the head.  *)
+(* No invariant depends on OpenWindow: it only narrows what is counted (a  *)
+(* close long after the head is no failed open). Without it both           *)
+(* invariants still hold.                                                  *)
 (***************************************************************************)
 EXTENDS Naturals
 

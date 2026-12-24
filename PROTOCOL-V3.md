@@ -1806,7 +1806,7 @@ connection began (handshake flight included).
 - A `disclose_head`, `disclose_reset` or `accept` that arrives while a π_WIN of client records is still
   running (C may learn the proof's verdict first) waits for that proof's result, and S handles it before
   anything else: no record of the batch that proof covered, no next batch and no `body_released` goes out
-  ahead of it. A refusal or an error head of a request written in part thus stops its remaining records,
+  ahead of it, unless C itself sends another `release` meanwhile: S acts on that at once. A refusal or an error head of a request written in part thus stops its remaining records,
   as when it arrives with no proof running (one waiting disclosure at a time; a second one is refused).
   An `accept` or `disclose_head` needs every client record proven: when that proof's result leaves
   records queued unproven (a control record C sent meanwhile, such as a PING ACK the provider asked
