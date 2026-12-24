@@ -16,13 +16,13 @@ use twopc::{Party, Role, circuit_stats};
 use zkbench::transport::emulated_link;
 
 fn server_share() -> [u8; 65] {
-    use p256::elliptic_curve::sec1::ToEncodedPoint;
+    use p256::elliptic_curve::sec1::ToSec1Point;
     let mut b = [0u8; 32];
     getrandom::fill(&mut b).unwrap();
     b[0] &= 0x7f;
     let s = p256::Scalar::from_repr(b.into()).unwrap();
     let p = (ProjectivePoint::GENERATOR * s).to_affine();
-    p.to_encoded_point(false).as_bytes().try_into().unwrap()
+    p.to_sec1_point(false).as_bytes().try_into().unwrap()
 }
 
 type Steps = Vec<(&'static str, f64, u64, u64)>;

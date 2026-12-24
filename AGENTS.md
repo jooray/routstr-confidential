@@ -457,8 +457,11 @@ Both speak protocol v3 (`main`; v2 is archived on their `v2` branches). The PWA 
   fork's `utils/mozilla-root-cas.js` (SDK, `crypto/client/vendor/tls`, web
   library) is generated from the sidecar's pinned `webpki-roots` by
   `crypto/tools/gen-client-roots.py`, which drops the anchors with name
-  constraints (the fork cannot enforce them); re-run it on all three copies
-  after a `webpki-roots` bump.
+  constraints (the fork cannot enforce them) and writes `distrusted-spkis.js`
+  beside it (the CA keys `rustls-webpki` refuses, TLS-24); re-run it on all
+  three copies after a `webpki-roots` or `rustls-webpki` bump. Such a bump is
+  the client's fix as much as the node's: a CA whose private key is public lets
+  the node itself pose as the provider.
 - **The reference driver against a remote node** needs `--node-pubkey` (or
   `CU_NODE_PUBKEY`, which the `tools/*.sh` scripts pass through) and an
   https/onion URL; loopback nodes need neither. `--no-verify-offer` needs
@@ -604,7 +607,7 @@ Both speak protocol v3 (`main`; v2 is archived on their `v2` branches). The PWA 
   to a newer upstream, rebase the branch onto it, run mpz2's tests and both gates, and repoint all three
   `Cargo.toml` files (the library re-vendors). A git `insteadOf` that rewrites the fork's https URL to ssh
   makes cargo's built-in git fail to authenticate; `CARGO_NET_GIT_FETCH_WITH_CLI=true` works around it.
-  `crypto/zkbench/Cargo.lock` is unused (the workspace lock is `crypto/Cargo.lock`) and names an older pin.
+  The only Rust lockfile here is the workspace's, `crypto/Cargo.lock`.
 - **Ports.** `v3-check.sh` defaults to 7462 and the node gate to 7461/8431;
   pick others (`CU_V3_PORT`) when several agents work at once, and stop every
   process you start.

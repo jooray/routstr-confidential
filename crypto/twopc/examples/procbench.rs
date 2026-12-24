@@ -24,10 +24,10 @@ const SERVER_SHARE_SCALAR: [u8; 32] = [7u8; 32];
 
 fn server_share() -> [u8; 65] {
     use p256::elliptic_curve::PrimeField;
-    use p256::elliptic_curve::sec1::ToEncodedPoint;
+    use p256::elliptic_curve::sec1::ToSec1Point;
     let s = p256::Scalar::from_repr(SERVER_SHARE_SCALAR.into()).unwrap();
     let p = (p256::ProjectivePoint::GENERATOR * s).to_affine();
-    p.to_encoded_point(false).as_bytes().try_into().unwrap()
+    p.to_sec1_point(false).as_bytes().try_into().unwrap()
 }
 
 async fn session(role: Role, io: TcpStream) {

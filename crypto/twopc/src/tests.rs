@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use cu_crypto::hkdf::{hkdf_extract, sha256};
 use cu_crypto::keyschedule::KeySchedule;
-use p256::elliptic_curve::sec1::ToEncodedPoint;
+use p256::elliptic_curve::sec1::ToSec1Point;
 use p256::{ProjectivePoint, Scalar};
 use rand::RngExt;
 
@@ -42,7 +42,7 @@ fn derived_es() -> [u8; 32] {
 
 fn reference(server: &Server, joint: &[u8; 65], th_sh: [u8; 32], th_sf: [u8; 32]) -> KeySchedule {
     let p = parse_point(joint).unwrap();
-    let z = (p * server.b).to_affine().to_encoded_point(false);
+    let z = (p * server.b).to_affine().to_sec1_point(false);
     let x: [u8; 32] = z.x().unwrap().as_slice().try_into().unwrap();
     let hs = hkdf_extract(&derived_es(), &x);
     KeySchedule::from_handshake(hs, th_sh, th_sf)
@@ -55,7 +55,7 @@ fn reference_z(z: &[u8; 32], th_sh: [u8; 32], th_sf: [u8; 32]) -> KeySchedule {
 /// The ECDHE x-coordinate of an honest run, big-endian.
 fn true_z(server: &Server, joint: &[u8; 65]) -> [u8; 32] {
     let p = parse_point(joint).unwrap();
-    let z = (p * server.b).to_affine().to_encoded_point(false);
+    let z = (p * server.b).to_affine().to_sec1_point(false);
     z.x().unwrap().as_slice().try_into().unwrap()
 }
 
@@ -810,7 +810,7 @@ fn key_share_proof_checks() {
     // on the curve. Compressed, hybrid, the identity, a coordinate ≥ p and a
     // point off the curve are refused by the parser and by the verifier.
     let mut cases: Vec<Vec<u8>> = Vec::new();
-    let comp = p.to_affine().to_encoded_point(true);
+    let comp = p.to_affine().to_sec1_point(true);
     cases.push(comp.as_bytes().to_vec());
     let mut padded = comp.as_bytes().to_vec();
     padded.resize(65, 0);
@@ -832,7 +832,7 @@ fn key_share_proof_checks() {
     let mut five = [0u8; 33];
     (five[0], five[32]) = (2, 5);
     let five = parse_point(
-        p256::AffinePoint::from_encoded_point(&EncodedPoint::from_bytes(five).unwrap()).unwrap().to_encoded_point(false).as_bytes(),
+        p256::AffinePoint::from_sec1_point(&Sec1Point::from_bytes(five).unwrap()).unwrap().to_sec1_point(false).as_bytes(),
     )
     .unwrap();
     let mut big = encode_point(&five);
@@ -1503,12 +1503,12 @@ async fn adder_switch_attack_caught() {
 fn ectf_point(s: &ProjectivePoint) -> (ProjectivePoint, Fp, Fp) {
     let a = random_scalar(&mut os_rng());
     let q = *s * a;
-    let ep = q.to_affine().to_encoded_point(false);
+    let ep = q.to_affine().to_sec1_point(false);
     (q, fp_from_be(ep.x().unwrap()).unwrap(), fp_from_be(ep.y().unwrap()).unwrap())
 }
 
 fn x_of(p: &ProjectivePoint) -> Fp {
-    fp_from_be(p.to_affine().to_encoded_point(false).x().unwrap()).unwrap()
+    fp_from_be(p.to_affine().to_sec1_point(false).x().unwrap()).unwrap()
 }
 
 type EctfOut = Result<(Fp, ectf::Trace)>;
@@ -1559,7 +1559,7 @@ async fn ectf_n_substitutes_its_point() {
         let (_, x1, y1) = ectf_point(&s);
         let (qn, x2, y2) = ectf_point(&s);
         let (x2s, y2s) = if on_curve {
-            let p = (qn + ProjectivePoint::GENERATOR).to_affine().to_encoded_point(false);
+            let p = (qn + ProjectivePoint::GENERATOR).to_affine().to_sec1_point(false);
             (fp_from_be(p.x().unwrap()).unwrap(), fp_from_be(p.y().unwrap()).unwrap())
         } else {
             (x2 + Fp::one(), y2)
@@ -1644,7 +1644,7 @@ async fn ectf_c_abort_is_not_n_selectable() {
         let mut dev = ectf::Dev::default();
         let q = match rng.random_range(0..3) {
             0 => {
-                let p = (qn + ProjectivePoint::GENERATOR).to_affine().to_encoded_point(false);
+                let p = (qn + ProjectivePoint::GENERATOR).to_affine().to_sec1_point(false);
                 (fp_from_be(p.x().unwrap()).unwrap(), fp_from_be(p.y().unwrap()).unwrap())
             }
             1 => (x2 + Fp::one(), y2),

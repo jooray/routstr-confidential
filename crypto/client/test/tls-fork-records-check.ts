@@ -49,6 +49,7 @@ import * as x509 from '@peculiar/x509'
 import { makeTLSClient } from '../vendor/tls/lib/index.js'
 import { setCryptoImplementation } from '../vendor/tls/lib/crypto/index.js'
 import { webcryptoCrypto } from '../vendor/tls/lib/crypto/webcrypto.js'
+import { DISTRUSTED_SPKIS } from '../vendor/tls/lib/utils/distrusted-spkis.js'
 import { deriveTrafficKeysForSide } from '../vendor/tls/lib/utils/decryption-utils.js'
 import { packFinishMessagePacket } from '../vendor/tls/lib/utils/finish-messages.js'
 import { concatenateUint8Arrays } from '../vendor/tls/lib/utils/generics.js'
@@ -775,6 +776,32 @@ for (const [what, first] of [
   const c = new KeyUpdateCounter()
   ok &&= c.push(tricky.slice(0, 6)) === 0 && c.push(tricky.slice(6)) === 0 && c.push(ku) === 1
   check('KeyUpdates are counted in the record that ends them, across records', ok)
+}
+{
+  // TLS-24: a CA key whose private key is public is refused anywhere in a path.
+  const root = await issue('CN=Test Root', { ca: true })
+  const inter = await issue('CN=Test Intermediate', { issuer: root, ca: true })
+  const leaf = await issue(`CN=${HOST}`, { issuer: inter, san: [HOST] })
+  const withKey = async (like: Issued, spki: string, issuer: Issued) =>
+    x509.X509CertificateGenerator.create({
+      serialNumber: '7f',
+      subject: like.cert.subject,
+      issuer: issuer.cert.subject,
+      notBefore: like.cert.notBefore,
+      notAfter: like.cert.notAfter,
+      publicKey: new x509.PublicKey(Uint8Array.from(Buffer.from(spki, 'hex'))),
+      signingKey: issuer.keys.privateKey,
+      signingAlgorithm: ALG as any,
+      extensions: like.cert.extensions,
+    })
+  const loadCert = (c: x509.X509Certificate) => loadX509FromDer(new Uint8Array(c.rawData))
+  const verify = (chain: x509.X509Certificate[]) => verifyCertificateChain(chain.map(loadCert), HOST, quiet, undefined, [loadCert(root.cert)])
+  await verify([leaf.cert, inter.cert])
+  check('the list of distrusted CA keys is there', DISTRUSTED_SPKIS.size >= 8)
+  for (const spki of DISTRUSTED_SPKIS) {
+    await rejects('a distrusted key in an intermediate is refused', verify([leaf.cert, await withKey(inter, spki, root)]), /distrusted public key/)
+    await rejects('a distrusted key in the leaf is refused', verify([await withKey(leaf, spki, inter), inter.cert]), /distrusted public key/)
+  }
 }
 
 if (failures) {

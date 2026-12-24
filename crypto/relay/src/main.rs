@@ -5967,6 +5967,30 @@ mod disclosure_limit_tests {
         assert!(check_c3s_records(&many[1..]).is_ok());
     }
 
+    /// RUSTSEC-2026-0650: `axum` turns on serde_json's `raw_value`, and before
+    /// 1.0.157 a nested `$serde_json::private::RawValue` in a client's message
+    /// got around the depth limit and overflowed the stack, which ends the
+    /// whole process. The message fits the WebSocket limit; the thread has the
+    /// stack of a tokio worker.
+    #[test]
+    fn a_nested_raw_value_in_a_setup_is_refused() {
+        use super::{ClientMsg, MAX_WS_MESSAGE};
+        let mut nested = "1".to_string();
+        for _ in 0..60 {
+            let text = format!("{}{nested}{}", "[".repeat(120), "]".repeat(120)).replace('\\', "\\u005c").replace('"', "\\u0022");
+            nested = format!(r#"{{"$serde_json::private::RawValue":"{text}"}}"#);
+        }
+        let msg = format!(r#"{{"type":"setup","v":{nested},"nonce_c":""}}"#);
+        assert!(msg.len() < MAX_WS_MESSAGE, "{}", msg.len());
+        let refused = std::thread::Builder::new()
+            .stack_size(2 << 20)
+            .spawn(move || serde_json::from_str::<ClientMsg>(&msg).is_err())
+            .unwrap()
+            .join()
+            .unwrap();
+        assert!(refused);
+    }
+
     #[test]
     fn a_disclosure_with_too_many_record_lengths_does_not_parse() {
         use super::{ClientMsg, MAX_DISCLOSE_RECORDS};

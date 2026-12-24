@@ -5,8 +5,8 @@
 use cu_crypto::hkdf::{derive_secret, hkdf_extract};
 use cu_crypto::keyschedule::KeySchedule;
 use p256::elliptic_curve::PrimeField;
-use p256::elliptic_curve::sec1::{FromEncodedPoint, ToEncodedPoint};
-use p256::{AffinePoint, EncodedPoint, ProjectivePoint, Scalar};
+use p256::elliptic_curve::sec1::{FromSec1Point, ToSec1Point};
+use p256::{AffinePoint, ProjectivePoint, Scalar, Sec1Point};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
@@ -86,7 +86,7 @@ async fn cu_2pc_binary_end_to_end() {
     let b = Scalar::from_repr([7u8; 32].into()).unwrap();
     let server_share: [u8; 65] = (ProjectivePoint::GENERATOR * b)
         .to_affine()
-        .to_encoded_point(false)
+        .to_sec1_point(false)
         .as_bytes()
         .try_into()
         .unwrap();
@@ -148,9 +148,9 @@ async fn cu_2pc_binary_end_to_end() {
     // Reference.
     let joint_hex = key_share["p"].as_str().unwrap();
     assert_eq!(hex::decode(joint_hex).unwrap(), joint.to_vec());
-    let ep = EncodedPoint::from_bytes(joint).unwrap();
-    let p = ProjectivePoint::from(AffinePoint::from_encoded_point(&ep).unwrap());
-    let z = (p * b).to_affine().to_encoded_point(false);
+    let ep = Sec1Point::from_bytes(joint).unwrap();
+    let p = ProjectivePoint::from(AffinePoint::from_sec1_point(&ep).unwrap());
+    let z = (p * b).to_affine().to_sec1_point(false);
     let x: [u8; 32] = z.x().unwrap().as_slice().try_into().unwrap();
     let early = hkdf_extract(&[0u8; 32], &[0u8; 32]);
     let derived = derive_secret(&early, "derived", b"");

@@ -9,7 +9,8 @@
 #   2. provider-profile-check.py --self-test (mocked transport);
 #   3. the reference client's offline checks (src/{h2-selfcheck,h2-conn-test,
 #      fork-selfcheck}.ts and every test/*-check.ts);
-#   4. gen-client-roots.py regenerates the TLS fork's root store byte for byte;
+#   4. gen-client-roots.py regenerates the TLS fork's root store and its list of
+#      distrusted keys byte for byte;
 #   5. every copy of a shared vector (crypto/conformance, the usage event
 #      vectors of crypto/relay, the HTTP/2 vectors of crypto/client/src) is
 #      byte-identical to the original; the SDK and browser-library copies are
@@ -85,7 +86,8 @@ step "client root store equals gen-client-roots.py output"
 ROOTS=$CLIENT/vendor/tls/lib/utils/mozilla-root-cas.js
 if (cd "$CRYPTO" && cargo fetch --locked > "$TMP/fetch.log" 2>&1) \
    && python3 -I "$CRYPTO/tools/gen-client-roots.py" "$TMP/roots.js" \
-   && cmp -s "$TMP/roots.js" "$ROOTS"; then
+   && cmp -s "$TMP/roots.js" "$ROOTS" \
+   && cmp -s "$TMP/distrusted-spkis.js" "${ROOTS%/*}/distrusted-spkis.js"; then
   pass "root store"
 else
   [ -s "$TMP/fetch.log" ] && tail -5 "$TMP/fetch.log"
