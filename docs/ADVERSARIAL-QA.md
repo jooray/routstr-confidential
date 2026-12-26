@@ -813,6 +813,7 @@ abandon fee for an unused session. v3:
 | The connection was evicted while unused (the node or the address was full, no idle used connection was left, and it was past the minimum age, 60 s by default, with nothing under way; the address holding the most such connections goes first, the asking address's own when it holds as many as any) | **charged** (`evicted`) | the client: the deposit is the price of the handshake its connection did not use |
 | The node refused a request with a 5xx and accepted none of the connection's requests after it, or a billing write failed (a 5xx refusal followed by an accepted request that is then abandoned is the abandoned row) | released (`node_failure`) | the node |
 | A request was written in full and never settled | released; that request's reservation is charged | the client, through the reservation |
+| The sidecar died after a request was written in full, with the client connected and taking its frames | released (`sidecar_failure`), and so is that request's reservation. A client that stalled the relay for 5 s or more in all pays the reservation: a stalled socket can look like a dead sidecar | the node |
 | The provider answered a request and closed before its body was complete | released; the request keeps the session fee | the client, through the session fee |
 
 A refused request (`request_refused`, for example a 402) costs nothing

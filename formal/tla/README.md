@@ -23,7 +23,7 @@ config that is meant to fail prints the interleaving that breaks the invariant.
 | `NodeMoney.tla` | node, one connection: the key's ledger (rows, `reserved_balance`), the deposit, each request's reservation, the sidecar's answers, the settlement task and the pump's check after it, the end (`_h2_end_deposit`, `_finalize_unsettled`), an orderly stop of the node, DB write failures, eviction, the sweeper (`confidential_ws.py`, `auth.py`) |
 | `H2Guard.tla` | the withdrawal of framing "2" after consecutive failed opens, with a clock: which provider closes count, the client's levers (when it writes the head, its records, leaving) (`main.rs` `H2Guard`, `h2_session.rs` `closed_on_head`) |
 
-## Results (2026-12-24)
+## Results (2026-12-24, `NodeMoney` 2026-12-26)
 
 "Exhaustive" means TLC emptied its queue: every reachable state within the
 bounds of the config was checked. States are distinct states; a run that finds
@@ -44,11 +44,11 @@ with one worker and the others with two; an idle machine is faster.
 | `H2Records_writefail_fixed` | client that never waits, sidecar fixed | no error, exhaustive | 547,374 | 3 min |
 | `H2Records_inflight` | any client, conforming provider whose records and close come at any time | no error, exhaustive | 1,693,949 | 7.9 min |
 | `H2Records_inflight_sloppy` | the same, provider that resets idle or answered streams | `RefusalMeansNoAnswer` violated (residual, below) | | 3.8 min |
-| `NodeMoney` | node before findings 2 and 3, their timing assumptions kept | no error, exhaustive | 8,572 | 12 s |
+| `NodeMoney` | node before findings 2 and 3, their timing assumptions kept | no error, exhaustive | 10,356 | 4 s |
 | `NodeMoney_slowdb` | without the settlement's time limit | `DepositChargedAlone` violated (finding 2) | | 10 s |
 | `NodeMoney_racy` | without the pump's timing | `NoSpuriousNodeError` violated (finding 3) | | 9 s |
 | `NodeMoney_forgets` | node that forgets a failed settlement | `LostSettlementKeepsNothing` violated (finding 6) | | 8 s |
-| `NodeMoney_fixed` | the node as it is, no timing assumption | no error, exhaustive | 20,778 | 18 s |
+| `NodeMoney_fixed` | the node as it is, no timing assumption | no error, exhaustive | 25,801 | 5 s |
 | `H2Guard` | withdrawal of framing "2" | no error, exhaustive | 19,506 | 7 s |
 | `H2Guard_noH11` | the same, provider without H11 | `OnlyProviderCounts` violated (finding 5) | | 5 s |
 

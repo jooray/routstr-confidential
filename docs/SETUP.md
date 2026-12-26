@@ -330,7 +330,8 @@ hold.
 unused connections. A connection counts as unused from the moment its deposit is reserved until the body of
 its first request is released to the provider (or the connection ends). Armed connections count. Connections that have not reserved yet (waiting for
 the setup frame, which must come within 10 s and be at most 256 KiB, or with the reservation in progress) are a
-separate pending pool: at most 4 per address (IPv6 grouped by /64) and 1024 in all; when either is full, the
+separate pending pool: at most `CONFIDENTIAL_MAX_PENDING_PER_IP` per address (default 4, 0 disables; IPv6
+grouped by /64) and 1024 in all; when either is full, the
 oldest connection still waiting for its setup is evicted. Beyond the unused ones, an address may hold at
 most `CONFIDENTIAL_MAX_ACTIVE_PER_IP` (default 16) connections in all, and the node at most 32: when the
 address or the node is full, the node first closes the connection of that address (or, for a full node, of
@@ -339,7 +340,7 @@ already released by that settlement, so its client loses only a handshake). With
 **unused** connection (no settled request) whose setup is at least `CONFIDENTIAL_EVICT_UNUSED_AFTER_S`
 ((default 60, 0 never; published in the signed offer as `evict_unused_after_s`) seconds old and that has
 nothing under way (its handshake, its 2PC or proof channel moving bytes, a request queued, reserving or in
-flight; a framing-"1.1" request 1 that still has no ClientHello 15 s after its acceptance does not count):
+flight; a framing-"1.1" request 1 that still has no ClientHello 15 s after its `request_ok` does not count):
 for a full address its own oldest; for a full node the oldest of the address holding the most such
 connections, or the asking address's own oldest when it holds as many as any (`closed`, reason `evicted`,
 `"unused": true`). Its deposit is charged. Setups claim slots one at a time: each closes at most one

@@ -465,8 +465,7 @@ def rule : Reason → Bool → Option Ceil
   | .providerRefused, true => none
   | .providerUnreachable, false => some .zero
   | .providerUnreachable, true => none
-  | .sidecarFailure, false => some .zero
-  | .sidecarFailure, true => none
+  | .sidecarFailure, _ => some .zero
   | .evicted, false => some .abandonFee
   | .evicted, true => none
   | .requestAbandoned, false => some .abandonFee
@@ -557,12 +556,17 @@ structure FinState where
   depositForRequest : Bool
   /-- N itself stops in an orderly way (§12.10 row 14, per-request table); false after a crash -/
   nodeStopping : Bool
+  /-- the client held up the answer's frames, or N ended the sidecar's socket itself: a lost sidecar may be
+  the client's doing (`_sidecar_failed_alone` is false) -/
+  clientMayHaveCaused : Bool := false
 deriving Repr, DecidableEq
 
 /-- `confidential_ws.py: _finalize_unsettled`, branch for branch (the database writes assumed to succeed).
 Returns the stated reason and `cost_msats`. -/
 def finalizeUnsettled (r : Req) (s : FinState) : Reason × Nat :=
   if s.nodeStopping && !s.failedSettlement then (.nodeStopping, 0)
+  else if s.released && !s.failedSettlement && s.fault == some .node && !s.clientMayHaveCaused then
+    (.sidecarFailure, 0)
   else if s.released then (if s.failedSettlement then .settlementFailed else .requestReceived, r.reserved)
   else if s.failedSettlement then (.settlementFailed, 0)
   else match s.fault with
@@ -596,21 +600,41 @@ theorem finalize_within_ceiling (r : Req) (s : FinState) (h : r.fees.WF) (d : Op
       | some f =>
         cases f <;> simp [withinCeiling, ceilingFor, rule, Req.octx, SFault.reason, hrel]
       | none =>
-        simp only [Bool.false_eq_true, ↓reduceIte, hab]
+        simp only [Bool.false_and, Bool.false_eq_true, ↓reduceIte, hab]
         split
         · split <;> (simp only [withinCeiling, ceilingFor, rule, Req.octx, hrel]; omega)
         · split
           · split <;> simp [withinCeiling, ceilingFor, rule, Req.octx, hrel]
           · split <;> simp [withinCeiling, ceilingFor, rule, Req.octx, hrel]
     · simp [withinCeiling, ceilingFor, rule, Req.octx, hrel]
-  · cases hfs : s.failedSettlement <;> simp [withinCeiling, ceilingFor, rule, Req.octx, hrel]
+  · cases hfs : s.failedSettlement
+    · cases hc : s.clientMayHaveCaused <;> rcases hf : s.fault with _ | (_ | _) <;>
+        simp [withinCeiling, ceilingFor, rule, Req.octx]
+    · simp [withinCeiling, ceilingFor, rule, Req.octx]
+
+/-- **A sidecar that dies under a request the provider has costs its client nothing** (2026-12-26): with no
+settlement begun and nothing the client did behind it, the reservation goes back as `sidecar_failure`. -/
+theorem sidecar_death_is_free (r : Req) (s : FinState) (hrel : s.released = true)
+    (hfs : s.failedSettlement = false) (hq : s.nodeStopping = false) (hf : s.fault = some .node)
+    (hc : s.clientMayHaveCaused = false) : finalizeUnsettled r s = (.sidecarFailure, 0) := by
+  simp [finalizeUnsettled, hrel, hfs, hq, hf, hc]
+
+/-- **No other fault is**: once the provider has the request and the node is not stopping, a release in
+full needs the sidecar's own failure and a client that did not hold the relay up. A client that stalls
+the socket until it breaks, or that leaves, pays the reservation. -/
+theorem released_request_free_only_by_sidecar (r : Req) (s : FinState) (hrel : s.released = true)
+    (hq : s.nodeStopping = false) (hr : 0 < r.reserved) (h0 : (finalizeUnsettled r s).2 = 0) :
+    s.fault = some .node ∧ s.clientMayHaveCaused = false ∧ s.failedSettlement = false := by
+  cases hfs : s.failedSettlement <;> cases hc : s.clientMayHaveCaused <;>
+    rcases hf : s.fault with _ | (_ | _) <;>
+    simp [finalizeUnsettled, hrel, hq, hfs, hc, hf] at h0 ⊢ <;> omega
 
 /-- Necessity of `Fees.WF` for that consistency: with an abandon fee below the session
 fee, an abandoned request after the connection's first settlement is charged the full session fee by the
 node (`_fee` takes `billing.abandon_fee_msat = max(terms.abandon, terms.session)`), above the ceiling. -/
 example :
     let r : Req := ⟨.chat, ⟨500, 100⟩, true, 9000, 0⟩
-    let s : FinState := ⟨false, false, none, false, true, false, false⟩
+    let s : FinState := ⟨false, false, none, false, true, false, false, false⟩
     finalizeUnsettled r s = (.requestAbandoned, 500) ∧
       ¬ withinCeiling .requestAbandoned (r.octx false none) 500 := by
   refine ⟨by decide, ?_⟩
@@ -1180,9 +1204,9 @@ example :
     depositVerdict ⟨false, some .providerUnreachable, false, true, true, some (false, false), .unused, true⟩ =
       (false, .nodeStopping) ∧
     let r : Req := ⟨.chat, ⟨300, 500⟩, false, 9000, 0⟩
-    finalizeUnsettled r ⟨true, false, none, false, true, false, true⟩ = (.nodeStopping, 0) ∧
-    finalizeUnsettled r ⟨false, false, none, false, true, false, true⟩ = (.nodeStopping, 0) ∧
-    finalizeUnsettled r ⟨true, false, none, false, true, false, false⟩ = (.requestReceived, 9000) := by
+    finalizeUnsettled r ⟨true, false, none, false, true, false, true, false⟩ = (.nodeStopping, 0) ∧
+    finalizeUnsettled r ⟨false, false, none, false, true, false, true, false⟩ = (.nodeStopping, 0) ∧
+    finalizeUnsettled r ⟨true, false, none, false, true, false, false, false⟩ = (.requestReceived, 9000) := by
   decide
 
 /-- Rows 1 and 2 come before row 14: a connection whose sidecar was never reachable (`ready` false) is
@@ -1196,7 +1220,7 @@ example :
 stays `settlement_failed` and costs the reservation, as before. -/
 example :
     let r : Req := ⟨.chat, ⟨300, 500⟩, false, 9000, 0⟩
-    finalizeUnsettled r ⟨true, true, none, false, true, false, true⟩ = (.settlementFailed, 9000) := by decide
+    finalizeUnsettled r ⟨true, true, none, false, true, false, true, false⟩ = (.settlementFailed, 9000) := by decide
 
 /-- **Claim 16 / §8.1 (no cheap exit).** With an honest node and sidecar and a provider whose close obeys
 `Provider.Timely`, an end the client caused on a connection with no settlement charges the deposit,
@@ -1326,7 +1350,7 @@ answer and without a fault (the client left, failed a proof, or provoked an earl
 `min(abandon ceiling, reserved)` = the abandon fee (`_fee` clamp), never less; an eviction that cuts it
 (no deposit paid for it) names `evicted` with the same cost. -/
 theorem claim16_request (r : Req) (h : r.fees.WF) (hsb : r.settledBefore = true) (ev : Bool) :
-    finalizeUnsettled r ⟨false, false, none, ev, true, false, false⟩ =
+    finalizeUnsettled r ⟨false, false, none, ev, true, false, false, false⟩ =
       if min r.fees.abandon r.reserved > 0 then
         (if ev then .evicted else .requestAbandoned, min r.fees.abandon r.reserved)
       else (.requestAbandoned, 0) := by
@@ -1340,7 +1364,7 @@ released in full (row 9), for every client-caused end with a request in flight
 (`claim16_deposit` + `row9_exclusive`). Non-vacuity on a concrete request: -/
 example :
     let r : Req := ⟨.chat, ⟨300, 500⟩, false, 9000, 0⟩
-    let l : Last := ⟨r, ⟨false, false, none, false, true, false, false⟩⟩
+    let l : Last := ⟨r, ⟨false, false, none, false, true, false, false, false⟩⟩
     endMoney 2000 true (End.earlyCloseUndisclosed.obs true) (some l) =
       (2000, some (.requestAbandoned, 0)) := by decide
 
@@ -1350,8 +1374,8 @@ own client's newer setup. With a deposit held, the deposit pays for it and the r
 none (`connection_deposit_msat` 0) it keeps the abandon fee, as when its client leaves. -/
 theorem evicted_request_pays_as_abandoned :
     let r : Req := ⟨.chat, ⟨300, 5000⟩, false, 9000, 0⟩
-    let fin : FinState := ⟨false, false, none, true, true, false, false⟩
-    let left : FinState := ⟨false, false, none, false, true, false, false⟩
+    let fin : FinState := ⟨false, false, none, true, true, false, false, false⟩
+    let left : FinState := ⟨false, false, none, false, true, false, false, false⟩
     endMoney 0 false (End.evicted.obs true) (some ⟨r, fin⟩) = (0, some (.evicted, 5000)) ∧
     endMoney 0 false (End.clientGone.obs true) (some ⟨r, left⟩) = (0, some (.requestAbandoned, 5000)) ∧
     endMoney 2000 true (End.evicted.obs true) (some ⟨r, fin⟩) = (2000, some (.evicted, 0)) := by

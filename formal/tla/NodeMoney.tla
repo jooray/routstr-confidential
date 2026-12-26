@@ -46,7 +46,7 @@ Kinds == {"usage", "fee4xx", "abandon4xx", "err5xx", "refusal", "unattested"}
 
 VARIABLES
     conn,        \* "ready" | "ending" | "judged" | "final" | "ended"
-    ended,       \* why: "none" | "client_left" | "idle" | "evicted" | "upstream" | "sidecar" | "node_error" | "stopping"
+    ended,       \* why: "none" | "client_left" | "idle" | "evicted" | "upstream" | "sidecar" | "sidecar_stalled" | "node_error" | "stopping"
     fault,       \* the sidecar/provider failed: deposit row 3-5
     nodeFailed,  \* h2_node_failed
     refused,     \* refusals in a row
@@ -312,6 +312,9 @@ EndWith(why, isFault) ==
 ClientLeaves   == EndWith("client_left", FALSE)
 IdleTimeout    == billing = "none" /\ settling = "none" /\ EndWith("idle", FALSE)
 SidecarFails   == EndWith("sidecar", TRUE)
+\* Its socket is lost while the client held up the relay, or the node ended it:
+\* the deposit's row 4 all the same, but a request the provider has is charged.
+SidecarStalled == EndWith("sidecar_stalled", TRUE)
 ProviderFails  == EndWith("upstream", TRUE)       \* provider unreachable / closed
 NodeErrorEnds  == nodeFailed /\ EndWith("node_error", FALSE)
 \* Eviction (§8.4): an unused connection with nothing under way, or a used
@@ -407,7 +410,12 @@ EndRequest ==
                     [] why = "settlement_failed" -> IF bodyRel THEN Close(n, R, TRUE)
                                                     ELSE Close(n, 0, FALSE)
                     [] why = "none" /\ stopping                    -> Close(n, 0, FALSE)
-                    [] why = "none" /\ ~stopping /\ bodyRel        -> Close(n, R, TRUE)
+                    \* The sidecar died under it, and the client did not hold
+                    \* the relay up (_sidecar_failed_alone).
+                    [] why = "none" /\ ~stopping /\ bodyRel
+                       /\ ended = "sidecar"                       -> Close(n, 0, FALSE)
+                    [] why = "none" /\ ~stopping /\ bodyRel
+                       /\ ended # "sidecar"                       -> Close(n, R, TRUE)
                     [] why = "none" /\ ~stopping /\ ~bodyRel
                        /\ ~fault /\ engaged /\ A > 0              -> Close(n, A, TRUE)
                     [] OTHER                                       -> Close(n, 0, FALSE)
@@ -435,7 +443,7 @@ Next ==
     \/ ClientRequest \/ SidecarRefuse \/ SidecarOk \/ BodyReleased
     \/ \E k \in Kinds : SidecarUsage(k)
     \/ SettleCharge \/ RefuseUnattested \/ SettleDeposit \/ PumpCheck
-    \/ ClientLeaves \/ IdleTimeout \/ SidecarFails \/ ProviderFails \/ Evict
+    \/ ClientLeaves \/ IdleTimeout \/ SidecarFails \/ SidecarStalled \/ ProviderFails \/ Evict
     \/ NodeErrorEnds \/ StopSignal \/ NodeStops
     \/ GraceOver \/ JudgeEnd \/ EndDeposit \/ EndRequest
     \/ \E r \in Rows : Sweep(r)
@@ -486,6 +494,18 @@ LostSettlementKeepsNothing ==
 \* whose settlement had not begun, also after `body_released`.
 StoppingKeepsNothing ==
     stopping => deposit # "charged" /\ (billing # "none" /\ ~Began => paid[n] = 0)
+
+\* The sidecar died under a request: nothing is kept of it unless its settlement
+\* had begun, also after `body_released`.
+SidecarFailureKeepsNothing ==
+    (ended = "sidecar" /\ billing # "none" /\ ~Began) => paid[n] = 0
+
+\* A client cannot turn its own doing into that row: a request the provider has
+\* is charged when the client left, or held up the relay until the socket broke.
+ClientCannotEndForFree ==
+    (conn = "ended" /\ ended \in {"client_left", "sidecar_stalled"} /\ ~stopping
+     /\ billing # "none" /\ bodyRel /\ lost # "unattested" /\ settling = "none")
+        => (status[n] = "charged" \/ n \in stuck)
 
 \* A settlement that began is not undone by the end, whatever ended it: the
 \* request is charged by it, and after `body_released` also when its write

@@ -98,6 +98,25 @@ if (terms.image) {
   verdict("clients", p, `B: ${b1?.sid} (${b1?.connection}, then ${b2?.connection}); A: ${a2?.sid} (${a2?.connection})`);
 }
 
+// json: "stream": false, one completion in the body, charged once.
+{
+  const p: string[] = [];
+  const head = lines("json.headers").join("\n");
+  const status = Number(/^HTTP\/\S+ (\d+)/m.exec(head)?.[1] ?? 0);
+  const body = lines("json.body").join("\n");
+  let c: any = {};
+  try {
+    c = JSON.parse(body);
+  } catch {
+    p.push(`the body is not JSON (${body.length} bytes)`);
+  }
+  const text = c.choices?.[0]?.message?.content;
+  if (status !== 200 || c.object !== "chat.completion" || typeof text !== "string" || !text.length) p.push(`status ${status}, object ${c.object}, ${String(text ?? "").length} characters`);
+  const settled = msg(nodeLog("json"), "confidential ws: settled").length;
+  if (settled !== 1) p.push(`node: ${settled} settled`);
+  verdict("json", p, `200, a chat.completion of ${body.length} bytes with ${JSON.stringify(String(text).slice(0, 20))}; settled once`);
+}
+
 // refused: 402 to the caller, the connection kept, the next request on it with the same number.
 {
   const p: string[] = [];
@@ -140,6 +159,25 @@ if (terms.image) {
   if (r.curl !== 0 || r.done !== 1) p.push(`the stream was cut: curl ${r.curl}, ${r.done} [DONE]`);
   if (settled.length !== 1) p.push(`node: ${settled.length} settled`);
   verdict("stop", p, `stopped at ${r.bytes_at_stop} bytes, the stream ended whole at ${r.bytes}; node settled ${settled[0]?.cost_msats} msat`);
+}
+
+// lost: the sidecar dies under a streaming answer. The caller learns of it at
+// once, and pays nothing.
+for (const [run, http] of [["lost2", "2"], ["lost11", "1.1"]] as const) {
+  const p: string[] = [];
+  const r = JSON.parse(lines(`${run}.json`)[0] ?? "{}");
+  const log = nodeLog(run);
+  if (!(r.bytes_at_kill > 0)) p.push("the kill did not hit a running stream");
+  if (r.curl === 0 || r.done !== 0) p.push(`the cut answer ended as a whole one (curl ${r.curl}, ${r.done} [DONE])`);
+  if (r.curl === 28 || !(r.open_ms < 15_000)) p.push(`the caller's connection stayed open for ${r.open_ms} ms (curl ${r.curl})`);
+  if (msg(log, "confidential ws: settled").length) p.push("node: settled");
+  const ended = msg(log, "confidential ws: session aborted").map((l) => l.outcome);
+  if (ended.join() !== "released") p.push(`node: the request ended ${ended.join() || "nowhere"}`);
+  const deposit = msg(log, "confidential ws: connection deposit released").map((l) => l.reason);
+  if (deposit.join() !== "sidecar_failure") p.push(`node: deposit ${deposit.join() || "not released"}`);
+  const unhandled = lines(`rd-${run}.log`).filter((l) => /UNHANDLED REJECTION/.test(l)).length;
+  if (unhandled) p.push(`routstrd: ${unhandled} unhandled rejection(s)`);
+  verdict(`lost-${http}`, p, `cut at ${r.bytes_at_kill} bytes; the caller's connection broke ${r.open_ms} ms after the kill (curl ${r.curl}); request and deposit released`);
 }
 
 // forced 1.1: a connection each.

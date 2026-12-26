@@ -38,6 +38,7 @@
 #   CU_KEY_ENV       variable holding the provider key (default VENICE_API_KEY)
 #   CU_UPSTREAM      provider host:port (default api.venice.ai:443)
 #   CU_UPSTREAM_BASE the provider's API base for the node (default https://api.venice.ai/api/v1)
+#   PATH             the first `bun` in it runs routstrd: an older one first checks that version
 #   CU_MODEL         chat model (default mistral-small-3-2-24b-instruct; the node's public id)
 #   CU_PROVIDER_TYPE the node's provider_type for the provider row (default venice)
 #   CU_HOST_MATCH    a substring of the provider's base URL (default venice)
@@ -61,6 +62,8 @@
 #                image, settled flat at the node (CU_IMAGE_MODEL= skips the case)
 #   clients      client B's request opens its own connection; A and B then each
 #                reuse their own (`http2.reuse: per-client`, the default)
+#   json         one request with `"stream": false`: 200 with a whole
+#                `chat.completion` in the body, settled at the node
 #   refused      the node refuses a request (402: the credential's balance is
 #                lowered in the node's database to below the reservation), the
 #                caller gets the error; with the balance restored the next
@@ -77,6 +80,10 @@
 #                armed connections
 #   armed-2      [http "2", http2.reuse none, prewarm on] 3 requests: the 2nd and 3rd
 #                are served by armed connections
+#   lost-2, lost-1.1  the sidecar is killed (SIGKILL) while a streaming answer is
+#                under way: the caller's connection breaks within seconds, with no
+#                `[DONE]` and never left open; the node releases the request and the
+#                deposit (`sidecar_failure`); no unhandled rejection in routstrd
 #   upgrade      routstrd's one provider is a fake v2 node: the request fails with
 #                `node_protocol_outdated` in the error body, the offer was asked
 #                for with `?v=3`, and routstrd logs the node once for two requests
@@ -191,6 +198,7 @@ UPSTREAM_BASE="${CU_UPSTREAM_BASE:-https://api.venice.ai/api/v1}"
 case "$UPSTREAM_BASE" in "https://${UPSTREAM%:*}/"*|"https://${UPSTREAM%:*}") ;; *) die "CU_UPSTREAM_BASE ($UPSTREAM_BASE) is not on CU_UPSTREAM (${UPSTREAM%:*})" ;; esac
 # A clean environment for each; the provider key stays in the environment
 # (never an argument, never a file of ours).
+start_sidecar() {
 (
   key="${!KEY_ENV}"
   for v in $(compgen -e); do
@@ -200,13 +208,15 @@ case "$UPSTREAM_BASE" in "https://${UPSTREAM%:*}/"*|"https://${UPSTREAM%:*}") ;;
   unset key
   exec "$CRYPTO/zkbench/target/release/cu-sidecar" --listen "127.0.0.1:$SPORT" --upstream "$UPSTREAM" \
     --key-env CU_GATE_KEY --offer "$SIDE_OFFER" --node-settles --runs-dir "$OUT/sidecar-runs"
-) > "$OUT/sidecar.log" 2>&1 &
+) >> "$OUT/sidecar.log" 2>&1 &
 SIDECAR_PID=$!
 for _ in $(seq 1 50); do
   curl -fsS -o /dev/null "$SIDECAR/offer" 2> /dev/null && break
   kill -0 "$SIDECAR_PID" 2> /dev/null || fail "the sidecar did not start; see $OUT/sidecar.log"
   sleep 0.2
 done
+}
+start_sidecar
 curl -fsS "$SIDECAR/offer" > "$EV/sidecar-offer.json" 2> /dev/null
 grep -Eq '"http": *\[[^]]*"2"' "$EV/sidecar-offer.json" || fail "the sidecar does not offer http 2"
 
@@ -362,6 +372,13 @@ one clients 2 "$CLIENT_A" | tee -a "$EV/results-clients.jsonl"
 one clients 3 "$CLIENT_B" | tee -a "$EV/results-clients.jsonl"
 end_case clients
 
+# "stream": false: the SDK reads the stream and answers with one completion.
+begin_case "json: 1 request with stream false"
+curl -sS -m 180 -D "$EV/json.headers" -o "$EV/json.body" "http://127.0.0.1:$RPORT/v1/chat/completions" \
+  -H 'content-type: application/json' -H 'x-routstr-verify: confidential' -H "authorization: Bearer $CLIENT_A" \
+  -d "{\"model\":\"$MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply with the number 7 and nothing else.\"}],\"max_tokens\":20,\"stream\":false}" 2>> "$EV/curl.err" || true
+end_case json
+
 # A refused request: the node's balance for the credential falls below the
 # reservation (it still covers nothing new: the connection is open, its
 # deposit long released), the request is refused with 402, the balance is
@@ -414,6 +431,39 @@ restart_rd "{\"http\":\"1.1\",\"prewarm\":{\"enabled\":true,\"maxDepositMsat\":$
 run_case armed11 seq 3 "$PAUSE"
 restart_rd "{\"http\":\"2\",\"http2\":{\"reuse\":\"none\"},\"prewarm\":{\"enabled\":true,\"maxDepositMsat\":$DEPOSIT}}"
 run_case armed2 seq 3 "$PAUSE"
+
+# --- the sidecar dies under a running answer ----------------------------------------------
+# lost_case <run>: SIGKILL while the answer streams, then a new sidecar. curl's own
+# limit (60 s) is what a caller left with an open connection would run into.
+lost_case() {
+  local run="$1" rc=0 pid t0 at
+  begin_case "$run: the sidecar is killed while a request streams"
+  curl -sS -N -m 60 "http://127.0.0.1:$RPORT/v1/chat/completions" -o "$EV/$run.body" \
+    -H 'content-type: application/json' -H 'x-routstr-verify: confidential' -H "authorization: Bearer $CLIENT_A" \
+    -d "{\"model\":\"$MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"Count from 1 to 300, one number per line.\"}],\"max_tokens\":900,\"stream\":true}" \
+    2>> "$EV/curl.err" &
+  pid=$!
+  for _ in $(seq 1 1200); do
+    [ "$(grep -c '"content":"[^"]' "$EV/$run.body" 2> /dev/null)" -gt 2 ] 2> /dev/null && break
+    kill -0 "$pid" 2> /dev/null || break
+    sleep 0.05
+  done
+  at="$(wc -c < "$EV/$run.body" | tr -d ' ')"
+  kill -9 "$SIDECAR_PID" 2> /dev/null
+  wait "$SIDECAR_PID" 2> /dev/null
+  SIDECAR_PID=""
+  t0="$(bun -e 'console.log(Date.now())')"
+  wait "$pid" || rc=$?
+  echo "{\"curl\":$rc,\"bytes_at_kill\":$at,\"done\":$(grep -c 'data: \[DONE\]' "$EV/$run.body"),\"open_ms\":$(($(bun -e 'console.log(Date.now())') - t0))}" | tee "$EV/$run.json"
+  end_case "$run"
+  start_sidecar
+  # The node takes the new sidecar's offer again.
+  sleep 3
+}
+restart_rd '{"http":"2","http2":{"reuse":"per-client"},"prewarm":{"enabled":false}}'
+lost_case lost2
+restart_rd '{"http":"1.1","prewarm":{"enabled":false}}'
+lost_case lost11
 
 # --- a node that still runs protocol v2 --------------------------------------------------
 stop "$RD_PID"; RD_PID=""

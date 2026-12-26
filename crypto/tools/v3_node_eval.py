@@ -255,12 +255,15 @@ def usage_cost(rates, usage):
     return math.ceil(cost / 1000)
 
 
-def image_variant(model, variant):
+def image_variant(model, variant, price):
+    """The signed variant; of the case's two offers the one at ``price``, as
+    the exchange rate may move while it runs."""
+    found = None
     for o in offers:
         for v in ((o.get("images") or {}).get("price_list") or {}).get(model, []):
-            if v.get("id") == variant:
-                return v
-    return None
+            if v.get("id") == variant and (found is None or v.get("msat_per_image") == price):
+                found = v
+    return found
 
 
 seen_first = set()  # connections whose first settlement was checked
@@ -299,7 +302,7 @@ def check_request(r, status=200):
     if rec.get("deposit_released_msat") != (DEP if first else None):
         dev.append(f"{tag}: deposit_released_msat is {rec.get('deposit_released_msat')}, first settlement: {first}")
     if r.get("kind") == "images":
-        v = image_variant(r.get("model"), r.get("variant"))
+        v = image_variant(r.get("model"), r.get("variant"), rec.get("msat_per_image"))
         if not v:
             dev.append(f"{tag}: the signed offer has no variant {r.get('variant')} of {r.get('model')}")
             charges.append(cost or 0)
