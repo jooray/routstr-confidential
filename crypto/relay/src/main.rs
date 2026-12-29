@@ -4307,6 +4307,34 @@ mod offer_tests {
     }
 
     #[test]
+    fn openrouter_tools_offer_removes_tools_and_web_search_options_pins() {
+        let base: Offer = serde_json::from_str(include_str!("../offer.openrouter.json")).unwrap();
+        let tools: Offer =
+            serde_json::from_str(include_str!("../offer.openrouter.tools.json")).unwrap();
+        assert!(base
+            .chat
+            .fixed_pins
+            .iter()
+            .any(|(k, v)| k == "tools" && *v == serde_json::json!([])));
+        assert!(!tools.chat.fixed_pins.iter().any(|(k, _)| k == "tools"));
+        assert!(!tools
+            .chat
+            .fixed_pins
+            .iter()
+            .any(|(k, _)| k == "web_search_options"));
+        let mut expected = base;
+        expected
+            .chat
+            .fixed_pins
+            .retain(|(k, _)| k != "tools" && k != "web_search_options");
+        assert_eq!(
+            serde_json::to_value(&tools.chat).unwrap(),
+            serde_json::to_value(&expected.chat).unwrap()
+        );
+        tools.chat.validate().unwrap();
+    }
+
+    #[test]
     fn shipped_offer_parses() {
         let o: Offer = serde_json::from_str(include_str!("../offer.venice.json")).unwrap();
         assert!(o.model_allowlist.is_empty());

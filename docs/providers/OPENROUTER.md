@@ -89,6 +89,25 @@ OpenRouter sent upstream: no `n`, `stream: true`, `include_usage: true`.
 }
 ```
 
+An optional `crypto/relay/offer.openrouter.tools.json` removes the
+`["tools", []]` and `["web_search_options", false]` pins, for nodes that want
+confidential clients to send their own function tools
+(`tools: [{"type":"function", ...}]`). The `tools` pin also blocks the client
+from naming OpenRouter's server tools in the private body
+(`tools: [{"type":"openrouter:web_search"}]`, measured at 73x the token rate
+above); server tools cannot be told apart from function tools inside the
+private part, and `max_tool_calls: 0` does not stop them. The
+`web_search_options` pin must go too: once a workspace admin disables the
+`openrouter:web_search` server tool, OpenRouter answers 403 for any request
+that carries the `web_search_options` field, even `false` (measured
+2026-12-29: a plain request succeeds; the same request with
+`"web_search_options":false` is refused with `Tool 'openrouter:web_search' is
+restricted by this workspace's server tool policy`). Use the tools offer only
+after disabling server tools in your OpenRouter workspace (Workspace settings
+> Tools, or `disabled_server_tools` in the workspace API) and, as defence in
+depth, capping the provider key's credit; otherwise keep the default offer's
+pins.
+
 Every pin is inside the client policy: `[]`, `false`, `"off"`, and an object
 whose only member is `false`. The full suffix was sent to seven models
 (nemo, gpt-oss-20b, claude-haiku-5.5, gpt-4o-mini, glm-5.3-flash,
@@ -235,7 +254,9 @@ python3 ../../openrouter-pins-2026-11-13/tools/orcost.py <scratch dir>
   tools, so on OpenRouter a confidential client must not send `tools`
   (clients refuse such requests with `pinned_parameter`). Server tools
   cannot be told apart from function tools inside the private part, and
-  `max_tool_calls: 0` does not stop them.
+  `max_tool_calls: 0` does not stop them. `crypto/relay/offer.openrouter.tools.json`
+  removes the `tools` and `web_search_options` pins for client function tools;
+  use it only with server tools disabled in the workspace (see "The offer").
 - **Fewer models.** The filter drops tiered, audio-priced and 1 h-cache
   models, which is most of Anthropic, Google and the newest OpenAI models.
   Billing those components would bring them back:
