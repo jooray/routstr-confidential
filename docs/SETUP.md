@@ -200,7 +200,10 @@ Nothing is probed or assumed: you state it.
 (The shipped `crypto/relay/offer.venice.json` sets `idle_secs` to 300: on 2026-11-23 Venice no longer held a
 silent HTTP/2 connection for 390 s (H5 failed twice at 390 s and passed at 300 s; until then it closed one
 after 400 s). `offer.openrouter.json` still has 390, as measured on 2026-11-12, `docs/PROVIDERS.md`: run
-`--h2` again before you deploy either.)
+`--h2` again before you deploy either. For client function tools,
+`offer.openrouter.tools.json` is the same offer without the `tools` and
+`web_search_options` pins; use it only with server tools disabled in the
+OpenRouter workspace (`docs/providers/OPENROUTER.md`).)
 
 | Field | Range, default | Meaning |
 |---|---|---|
